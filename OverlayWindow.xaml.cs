@@ -1497,11 +1497,12 @@ public partial class OverlayWindow : Window
 
         HintBar.Visibility = Visibility.Collapsed;
         bool creating = _drag == DragMode.Creating;
-        ToolbarHost.Visibility = creating ? Visibility.Collapsed : Visibility.Visible;
-        SizeBadge.Visibility = Visibility.Visible;
         int w = (int)Math.Round(_sel.Width);
         int h = (int)Math.Round(_sel.Height);
         bool showSmart = !creating && _autoLocked && _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _anns.Count == 0 && !_textEditing;
+        bool candidate = showSmart && _drag == DragMode.None;
+        ToolbarHost.Visibility = creating || candidate ? Visibility.Collapsed : Visibility.Visible;
+        SizeBadge.Visibility = Visibility.Visible;
         BadgeText.Text = showSmart ? $"{w} × {h}   ·   候选选区 · 左键确认 / G 自由框选" : $"{w} × {h}";
         BadgeLock.Visibility = showSmart ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1589,7 +1590,7 @@ public partial class OverlayWindow : Window
         if (by < 8) by = selDip.Top + 8;
         var badgeRect = new Rect(bx, by, bzW, bzH);
         var tbRect = new Rect(x, top, tbW, tbH);
-        if (badgeRect.IntersectsWith(tbRect))
+        if (showBar && badgeRect.IntersectsWith(tbRect))
         {
             bx = Math.Clamp(selDip.Left + 8, 8, Math.Max(8, sw - bzW - 8));
             by = selDip.Top + 8;
