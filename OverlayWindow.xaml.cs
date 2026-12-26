@@ -368,6 +368,7 @@ public partial class OverlayWindow : Window
         _closed = true;
         _ocrRequest++;
         CancelSmartProbe();
+        CloseOcrMenu();
         _selAnimTimer?.Stop();
         _toastTimer.Stop();
         if (Surface.IsMouseCaptured) Surface.ReleaseMouseCapture();
@@ -515,7 +516,13 @@ public partial class OverlayWindow : Window
 
     private void Surface_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_closed || e.ChangedButton != MouseButton.Left) return;
+        if (_closed) return;
+        if (e.ChangedButton == MouseButton.Right)
+        {
+            if (_ocrMode && !_ocrBusy) HandleOcrRightClick(e);
+            return;
+        }
+        if (e.ChangedButton != MouseButton.Left) return;
         if (_textEditing) CommitText(false);
         FocusCanvas();
         Point p = GetPx(e);
@@ -952,7 +959,7 @@ public partial class OverlayWindow : Window
                 _ocrMarquee = null;
                 _suppressOcrMouseUp = true;
                 SyncSurface();
-                CopySelectedOcrText(false);
+                ShowToast($"已选中整行 {_ocrSelected.Count} 段 · Ctrl+C 或右键复制", false);
                 e.Handled = true;
             }
             return;
@@ -1022,11 +1029,80 @@ public partial class OverlayWindow : Window
             SyncSurface();
             return;
         }
+        bool moved = _ocrDragMoved;
         _ocrAnchor = -1;
         _ocrMarquee = null;
-        if (_ocrSelected.Count > 0) CopySelectedOcrText(false);
         _ocrHover = -1;
         SyncSurface();
+        if (_ocrSelected.Count > 0)
+        {
+            string what = moved ? $"已选 {_ocrSelected.Count} 段" : "已选中 1 段";
+            ShowToast($"{what} · Ctrl+C 或右键复制", false);
+        }
+    }
+
+    private void HandleOcrRightClick(MouseButtonEventArgs e)
+    {
+        if (!_hasSelection || _ocrWords.Count == 0) return;
+        Point p = GetPx(e);
+        _lastMousePx = p;
+        if (!_sel.Contains(p)) return;
+        FocusCanvas();
+        int hit = WordAt(p);
+        if (hit >= 0 && !_ocrSelected.Contains(hit))
+        {
+            _ocrSelected.Clear();
+            _ocrSelected.Add(hit);
+            _ocrHover = -1;
+            SyncSurface();
+            UpdateChrome();
+        }
+        ShowOcrMenu();
+        e.Handled = true;
+    }
+
+    private ContextMenu? _ocrMenu;
+    private MenuItem? _ocrMenuCopy;
+    private MenuItem? _ocrMenuSelectAll;
+
+    private void EnsureOcrMenu()
+    {
+        if (_ocrMenu != null) return;
+        _ocrMenu = new ContextMenu
+        {
+            Style = (Style)FindResource("OcrMenuStyle"),
+            Placement = PlacementMode.MousePoint,
+            PlacementTarget = Surface,
+            StaysOpen = false
+        };
+        var itemStyle = (Style)FindResource("OcrMenuItemStyle");
+        _ocrMenuCopy = new MenuItem { Header = "复制", InputGestureText = "Ctrl+C", Style = itemStyle };
+        _ocrMenuCopy.Click += (_, _) =>
+        {
+            CopySelectedOcrText(false);
+            FocusCanvas();
+        };
+        _ocrMenuSelectAll = new MenuItem { Header = "全选", InputGestureText = "Ctrl+A", Style = itemStyle };
+        _ocrMenuSelectAll.Click += (_, _) =>
+        {
+            SelectAllOcr();
+            FocusCanvas();
+        };
+        _ocrMenu.Items.Add(_ocrMenuCopy);
+        _ocrMenu.Items.Add(_ocrMenuSelectAll);
+    }
+
+    private void ShowOcrMenu()
+    {
+        EnsureOcrMenu();
+        if (_ocrMenuCopy != null) _ocrMenuCopy.IsEnabled = _ocrSelected.Count > 0;
+        if (_ocrMenuSelectAll != null) _ocrMenuSelectAll.IsEnabled = _ocrWords.Count > 0;
+        if (_ocrMenu != null) _ocrMenu.IsOpen = true;
+    }
+
+    private void CloseOcrMenu()
+    {
+        if (_ocrMenu != null && _ocrMenu.IsOpen) _ocrMenu.IsOpen = false;
     }
 
     private int WordAt(Point p)
@@ -1291,6 +1367,7 @@ public partial class OverlayWindow : Window
 
     private void ExitOcrMode(bool clearSelection)
     {
+        CloseOcrMenu();
         _ocrRequest++;
         _ocrMode = false;
         _ocrBusy = false;
@@ -1608,7 +1685,7 @@ public partial class OverlayWindow : Window
             ModeHint.Visibility = Visibility.Visible;
             if (_ocrBusy) ModeHintText.Text = "正在识别文字，请稍候…";
             else if (_ocrWords.Count == 0) ModeHintText.Text = "没有识别到文字，可调整区域后再试 · Esc 返回";
-            else ModeHintText.Text = $"在图中拖选文字即复制 · 单击一段 / 双击整行 · 已识别 {_ocrWords.Count} 段 · Esc 返回";
+            else ModeHintText.Text = $"拖选文字后按 Ctrl+C 或右键复制 · 双击整行 · 已识别 {_ocrWords.Count} 段 · Esc 返回";
         }
         else
         {
