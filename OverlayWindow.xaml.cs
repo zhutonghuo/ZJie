@@ -51,11 +51,18 @@ public partial class OverlayWindow : Window
     private bool _autoLocked;
     private bool _justUnlocked;
     private DispatcherTimer? _probeTimer;
-    private int _probeSeq;
-    private bool _probeBusy;
-    private bool _probeDirty;
-    private Point _probeKickPt;
-    private bool _hasProbeKickPt;
+    private long _lastSmartMs;
+    private Point _smartPt;
+    private bool _hasSmartPt;
+    private IntPtr _smartWaitHwnd;
+    private IntPtr _smartTriedHwnd;
+    private long _smartTriedMs;
+    private DispatcherTimer? _smartPoll;
+    private Rect _selView;
+    private Rect _selAnimFrom;
+    private Rect _selAnimTo;
+    private long _selAnimStart;
+    private DispatcherTimer? _selAnimTimer;
 
     private ToolKind _tool = ToolKind.Select;
     private int _thicknessLevel = 1;
@@ -116,6 +123,7 @@ public partial class OverlayWindow : Window
         local.Intersect(new Rect(0, 0, _pxW, _pxH));
         if (local.Width < 8 || local.Height < 8) local = new Rect(0, 0, _pxW, _pxH);
         _sel = SnapRect(local);
+        _selView = _sel;
         _hasSelection = true;
         _autoLocked = true;
         _lastMousePx = new Point(Math.Clamp(cursor.X - _vx, 0, _pxW), Math.Clamp(cursor.Y - _vy, 0, _pxH));
@@ -146,10 +154,58 @@ public partial class OverlayWindow : Window
         _sel = snapped;
         _hasSelection = true;
         Diag.Log($"smart preview => {Dims()}");
+        if (_selView.IsEmpty || _selView.Width < 1) _selView = snapped;
+        else StartSelAnim(snapped);
         SyncSurface();
         UpdateChrome();
         UpdateCursor(_lastMousePx);
         return true;
+    }
+
+    private void StartSelAnim(Rect to)
+    {
+        _selAnimFrom = _selView;
+        _selAnimTo = to;
+        _selAnimStart = Environment.TickCount64;
+        if (_selAnimTimer == null)
+        {
+            _selAnimTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
+            _selAnimTimer.Tick += (_, _) => SelAnimTick();
+        }
+        _selAnimTimer.Stop();
+        _selAnimTimer.Start();
+    }
+
+    private void StopSelAnim()
+    {
+        _selAnimTimer?.Stop();
+        _selView = _sel;
+    }
+
+    private void SelAnimTick()
+    {
+        if (_closed || _drag != DragMode.None || !_autoLocked || !_hasSelection)
+        {
+            StopSelAnim();
+            return;
+        }
+        double u = (Environment.TickCount64 - _selAnimStart) / 170.0;
+        if (u >= 1.0)
+        {
+            _selAnimTimer?.Stop();
+            _selView = _sel;
+        }
+        else
+        {
+            double e = 1.0 - Math.Pow(1.0 - u, 3.0);
+            _selView = new Rect(
+                _selAnimFrom.X + (_selAnimTo.X - _selAnimFrom.X) * e,
+                _selAnimFrom.Y + (_selAnimTo.Y - _selAnimFrom.Y) * e,
+                _selAnimFrom.Width + (_selAnimTo.Width - _selAnimFrom.Width) * e,
+                _selAnimFrom.Height + (_selAnimTo.Height - _selAnimFrom.Height) * e);
+        }
+        SyncSurface();
+        UpdateChrome();
     }
 
     private bool CanSmartProbe()
@@ -160,95 +216,128 @@ public partial class OverlayWindow : Window
 
     private void CancelSmartProbe()
     {
-        _probeSeq++;
-        _probeDirty = false;
-        _hasProbeKickPt = false;
         _probeTimer?.Stop();
+        _smartPoll?.Stop();
+        _hasSmartPt = false;
+        _smartWaitHwnd = IntPtr.Zero;
     }
 
     private void KickSmartProbe()
     {
         if (!CanSmartProbe()) return;
         Point p = _lastMousePx;
-        if (_hasProbeKickPt)
+        if (_hasSmartPt)
         {
-            double dx = p.X - _probeKickPt.X, dy = p.Y - _probeKickPt.Y;
-            if (dx * dx + dy * dy < 9) return;
+            double dx = p.X - _smartPt.X, dy = p.Y - _smartPt.Y;
+            if (dx * dx + dy * dy < 4) return;
         }
-        _probeKickPt = p;
-        _hasProbeKickPt = true;
-        _probeSeq++;
-        if (_probeBusy)
+        _smartPt = p;
+        _hasSmartPt = true;
+        long now = Environment.TickCount64;
+        if (now - _lastSmartMs >= 26)
         {
-            _probeDirty = true;
+            _lastSmartMs = now;
+            SmartStep();
             return;
         }
         if (_probeTimer == null)
         {
-            _probeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(60) };
+            _probeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(20) };
             _probeTimer.Tick += ProbeTimer_Tick;
         }
-        _probeDirty = true;
-        _probeTimer.Stop();
-        _probeTimer.Start();
+        if (!_probeTimer.IsEnabled) _probeTimer.Start();
     }
 
     private void ProbeTimer_Tick(object? sender, EventArgs e)
     {
         _probeTimer?.Stop();
-        _probeDirty = false;
-        if (_probeBusy || !CanSmartProbe()) return;
-        _ = RunSmartProbeAsync();
+        if (!CanSmartProbe()) return;
+        _lastSmartMs = Environment.TickCount64;
+        SmartStep();
     }
 
-    private async Task RunSmartProbeAsync()
+    private void SmartStep()
     {
-        if (_probeBusy || _closed) return;
-        _probeBusy = true;
+        if (!CanSmartProbe()) return;
+        Point p = _lastMousePx;
+        POINT pt = new POINT { X = (int)Math.Round(_vx + p.X), Y = (int)Math.Round(_vy + p.Y) };
+        SmartSnapshot smart;
         try
         {
-            int seq = _probeSeq;
-            Point p = _lastMousePx;
-            POINT pt = new POINT { X = (int)Math.Round(_vx + p.X), Y = (int)Math.Round(_vy + p.Y) };
-            SmartSnapshot smart;
-            try
-            {
-                smart = SmartRegionDetector.GetFastSnapshot(pt, _vx, _vy, (int)_pxW, (int)_pxH);
-            }
-            catch (Exception ex)
-            {
-                Diag.Log("probe fast error: " + ex.Message);
-                return;
-            }
-            if (_closed || seq != _probeSeq || !CanSmartProbe()) return;
-            Rect? refined = null;
-            try
-            {
-                refined = await SmartRegionDetector.RefineAsync(smart, pt, _vx, _vy, (int)_pxW, (int)_pxH);
-            }
-            catch (Exception ex)
-            {
-                Diag.Log("probe refine error: " + ex.Message);
-            }
-            if (_closed || seq != _probeSeq || !CanSmartProbe()) return;
-            Rect target = refined is Rect r ? r : smart.WindowRect;
-            ApplySmartCandidate(target);
+            smart = SmartRegionDetector.GetFastSnapshot(pt, _vx, _vy, (int)_pxW, (int)_pxH);
         }
-        finally
+        catch (Exception ex)
         {
-            _probeBusy = false;
-            if (!_closed && _probeDirty && CanSmartProbe())
-            {
-                _probeDirty = false;
-                _probeTimer?.Stop();
-                _probeTimer?.Start();
-            }
+            Diag.Log("smart snapshot error: " + ex.Message);
+            return;
         }
+        if (!CanSmartProbe()) return;
+        var q = SmartRegionDetector.Query(smart, pt, _vx, _vy, (int)_pxW, (int)_pxH);
+        if (q.Ready)
+        {
+            ApplySmartCandidate(q.Rect);
+            if (SmartRegionDetector.NeedsRefresh(smart)) TriggerSmartMap(smart);
+        }
+        else
+        {
+            ApplySmartCandidate(smart.WindowRect);
+            if (!smart.IsShell && smart.RootHwnd != IntPtr.Zero) TriggerSmartMap(smart);
+        }
+        if (SmartRegionDetector.IsBuilding(smart))
+        {
+            if (_smartPoll == null)
+            {
+                _smartPoll = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(130) };
+                _smartPoll.Tick += (_, _) =>
+                {
+                    if (!CanSmartProbe())
+                    {
+                        _smartPoll?.Stop();
+                        return;
+                    }
+                    SmartStep();
+                };
+            }
+            if (!_smartPoll.IsEnabled) _smartPoll.Start();
+        }
+        else
+        {
+            _smartPoll?.Stop();
+        }
+    }
+
+    private void TriggerSmartMap(SmartSnapshot smart)
+    {
+        if (smart.IsShell || smart.RootHwnd == IntPtr.Zero) return;
+        IntPtr hwnd = smart.RootHwnd;
+        long now = Environment.TickCount64;
+        if (_smartWaitHwnd == hwnd) return;
+        if (_smartTriedHwnd == hwnd && now - _smartTriedMs < 1500) return;
+        _smartTriedHwnd = hwnd;
+        _smartTriedMs = now;
+        var task = SmartRegionDetector.RequestMapAsync(smart, _vx, _vy, (int)_pxW, (int)_pxH);
+        if (task.IsCompleted)
+        {
+            _smartWaitHwnd = IntPtr.Zero;
+            return;
+        }
+        _smartWaitHwnd = hwnd;
+        _ = AfterSmartMapAsync(task, hwnd);
+    }
+
+    private async Task AfterSmartMapAsync(Task task, IntPtr hwnd)
+    {
+        try { await task; }
+        catch { }
+        if (_smartWaitHwnd == hwnd) _smartWaitHwnd = IntPtr.Zero;
+        if (_closed || !CanSmartProbe()) return;
+        SmartStep();
     }
 
     private void ConfirmSmartCandidate(Point p)
     {
         CancelSmartProbe();
+        StopSelAnim();
         _autoLocked = false;
         _justUnlocked = false;
         _interactionVersion++;
@@ -279,6 +368,7 @@ public partial class OverlayWindow : Window
         _closed = true;
         _ocrRequest++;
         CancelSmartProbe();
+        _selAnimTimer?.Stop();
         _toastTimer.Stop();
         if (Surface.IsMouseCaptured) Surface.ReleaseMouseCapture();
     }
@@ -1344,6 +1434,7 @@ public partial class OverlayWindow : Window
         _dragHandle = -1;
         _hasSelection = false;
         _sel = Rect.Empty;
+        StopSelAnim();
         _autoLocked = false;
         _justUnlocked = true;
         SyncSurface();
@@ -1355,6 +1446,7 @@ public partial class OverlayWindow : Window
     {
         CancelSmartProbe();
         if (_textEditing) CommitText(false);
+        StopSelAnim();
         CancelDraft();
         ExitOcrMode(true);
         _tool = kind;
@@ -1497,8 +1589,9 @@ public partial class OverlayWindow : Window
 
         HintBar.Visibility = Visibility.Collapsed;
         bool creating = _drag == DragMode.Creating;
-        int w = (int)Math.Round(_sel.Width);
-        int h = (int)Math.Round(_sel.Height);
+        Rect shown = _autoLocked && _selView.Width >= 1 ? _selView : _sel;
+        int w = (int)Math.Round(shown.Width);
+        int h = (int)Math.Round(shown.Height);
         bool showSmart = !creating && _autoLocked && _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _anns.Count == 0 && !_textEditing;
         bool candidate = showSmart && _drag == DragMode.None;
         ToolbarHost.Visibility = creating || candidate ? Visibility.Collapsed : Visibility.Visible;
@@ -1530,7 +1623,8 @@ public partial class OverlayWindow : Window
         double sh = Surface.ActualHeight;
         if (sw <= 0 || sh <= 0 || !_hasSelection) return;
         Root.UpdateLayout();
-        var selDip = new Rect(_sel.X * _dipX, _sel.Y * _dipY, _sel.Width * _dipX, _sel.Height * _dipY);
+        Rect layoutSel = _autoLocked && _selView.Width >= 1 ? _selView : _sel;
+        var selDip = new Rect(layoutSel.X * _dipX, layoutSel.Y * _dipY, layoutSel.Width * _dipX, layoutSel.Height * _dipY);
         bool showBar = ToolbarHost.Visibility == Visibility.Visible;
         double tbW = showBar && ToolbarHost.ActualWidth > 1 ? ToolbarHost.ActualWidth : 780;
         double tbH = showBar && ToolbarHost.ActualHeight > 1 ? ToolbarHost.ActualHeight : 46;
@@ -1608,9 +1702,10 @@ public partial class OverlayWindow : Window
 
     private void SyncSurface()
     {
-        Surface.HasSelection = _hasSelection && _sel.Width >= 1 && _sel.Height >= 1;
-        Surface.Selection = _sel;
-        Surface.ShowHandles = _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _hasSelection && _sel.Width >= 2 && _sel.Height >= 2 && !_textEditing;
+        Rect shown = _autoLocked && _selView.Width >= 1 ? _selView : _sel;
+        Surface.HasSelection = _hasSelection && shown.Width >= 1 && shown.Height >= 1;
+        Surface.Selection = shown;
+        Surface.ShowHandles = _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && !_autoLocked && _hasSelection && _sel.Width >= 2 && _sel.Height >= 2 && !_textEditing;
         Surface.OcrMode = _ocrMode || _ocrBusy;
         Surface.Draft = _draft;
         Surface.OcrHover = _ocrHover;
