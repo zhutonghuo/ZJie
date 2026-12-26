@@ -13,6 +13,7 @@ public sealed class DrawingSurface : FrameworkElement
     public Rect Selection { get; set; }
     public bool ShowHandles { get; set; }
     public bool OcrMode { get; set; }
+    public bool Preview { get; set; }
     public IReadOnlyList<Annotation> Annotations { get; set; } = Array.Empty<Annotation>();
     public Annotation? Draft { get; set; }
     public IReadOnlyList<OcrWordInfo>? OcrWords { get; set; }
@@ -70,6 +71,18 @@ public sealed class DrawingSurface : FrameworkElement
         var outlinePen = new Pen(outlineBrush, 5.0 * u) { LineJoin = PenLineJoin.Round };
         outlinePen.Freeze();
         dc.DrawRectangle(null, outlinePen, s);
+        if (Preview)
+        {
+            var previewFill = new SolidColorBrush(Color.FromArgb(24, 70, 140, 255));
+            previewFill.Freeze();
+            dc.DrawRectangle(previewFill, null, s);
+            var dashBrush = new SolidColorBrush(Color.FromRgb(122, 182, 255));
+            dashBrush.Freeze();
+            var dashPen = new Pen(dashBrush, 2.0 * u) { DashStyle = new DashStyle(new double[] { 5.0, 3.0 }, 0) };
+            dashPen.Freeze();
+            dc.DrawRectangle(null, dashPen, s);
+            return;
+        }
         var borderBrush = new SolidColorBrush(Color.FromRgb(59, 140, 255));
         borderBrush.Freeze();
         var borderPen = new Pen(borderBrush, 2.0 * u);

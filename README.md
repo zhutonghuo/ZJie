@@ -7,7 +7,7 @@
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-a78bfa"></a>
     <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4">
     <img alt=".NET" src="https://img.shields.io/badge/.NET-10%20WPF-512bd4">
-    <img alt="Version" src="https://img.shields.io/badge/version-v1.1.1-2563eb">
+    <img alt="Version" src="https://img.shields.io/badge/version-v1.2.0-2563eb">
   </p>
   <p>
     <b>官网与下载：<a href="https://zhutonghuo.xyz/zj/">https://zhutonghuo.xyz/zj/</a></b>
@@ -16,13 +16,14 @@
 
 ---
 
-Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Electron）。按 `Ctrl+1` 秒呼出截图面板，智能算法自动锁定光标所在的窗口或控件；按 `G` 取消锁定后自由框选，松手才弹出工具栏；识别文字后不弹窗，直接在图片里按句拖选、跨段多选复制；还能用文字、箭头、画笔、荧光笔随手批注。呼出快捷键可在欢迎页自定义，也能开关开机自启动。
+Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Electron）。按 `Ctrl+1` 秒呼出截图面板，光标悬停即出现虚线候选框（能识别到按钮等控件时贴合控件，否则退回鼠标所在的窗口），**左键点击才确认**；按 `G` 取消锁定后自由框选，松手才弹出工具栏；识别文字后不弹窗，直接在图片里按句拖选、跨段多选复制；还能用文字、箭头、画笔、荧光笔随手批注。呼出快捷键可在欢迎页自定义，也能开关开机自启动。
 
 ## 功能特性
 
 - **全局呼出（默认 `Ctrl+1`）**：截屏并冻结画面，全屏遮罩立即弹出，光标所在区域高亮。快捷键可在欢迎页录制修改，立即生效并持久化。
-- **智能区域锁定**：先由 `WindowFromPoint` 锁定光标所在顶层窗口，再用 UI Automation 逐层匹配光标下的按钮、输入框、列表项、卡片等控件，自动细化选区。找不到控件时退回窗口范围。
-- **G 取消锁定，自由框选**：呼出面板后按 `G` 立刻解除智能锁定，改为自由拉动框选；拖动过程中只显示尺寸气泡，**松开鼠标后才弹出工具菜单**。之后可拖动选区移动、拖八向手柄缩放、方向键逐像素微调。
+- **悬停预览 · 左键确认**：呼出后光标悬停，蓝色虚线候选框（淡蓝底、无手柄）实时跟随，角标显示 `候选选区 · 左键确认 / G 自由框选`。能识别到按钮等控件时贴合控件，否则退回鼠标所在的窗口。移动即换候选，**左键在候选框内点一下才正式确认**：虚线变实线蓝框、出现 8 个手柄并提示已确认，之后不再跟随悬停，可拖动、缩放、批注或 OCR。
+- **候选探测**：由于全屏遮罩会挡住 `WindowFromPoint`，改用 `EnumWindows` 按 Z 序找光标下窗口（跳过自身、透明、工具窗、最小化与 cloaked 窗口，桌面/任务栏等 shell 类回落为工作区），再用 UI Automation 从窗口与可见子窗口（兼容 UWP `CoreWindow`）按 `ControlView` 逐层下降，取光标命中的最深控件；`ControlView` 无子节点时回退 `RawView`。探测为 60ms 去抖、同一时间只跑一个任务，过期结果作废。
+- **G 取消锁定，自由框选**：候选态或已确认后按 `G` 立刻解除锁定，改为自由拉动框选；拖动过程中只显示尺寸气泡，**松开鼠标后才弹出工具菜单**。之后可拖动选区移动、拖八向手柄缩放、方向键逐像素微调。
 - **图内选字（OCR）**：点击工具栏「识别文字」，在原图上叠加按句合并的文字框——不弹新窗口。拖选松手即复制，单击取一段，双击复制整行；不同段也能一次拖选、按顺序拼接复制；识别按钮上方悬浮「段间换行」胶囊，勾选后跨段复制自动换行。鼠标只在文字上变成文本光标，工具栏或无字区域保持箭头。识别使用 Windows 自带离线 OCR，图片不出本机。
 - **批注**：矩形、椭圆、箭头、自由画笔、荧光笔、文字批注；7 种颜色、3 档粗细、撤销 / 重做。文字批注支持中文输入法，其余状态自动屏蔽输入法，单键快捷键不被输入法拦截。
 - **一键带走**：`Enter` 或 `Ctrl+C` 复制带批注的成图到剪贴板，`Ctrl+S` 保存 PNG。
@@ -35,7 +36,8 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 | 按键 | 作用 |
 | --- | --- |
 | `Ctrl+1` | 全局呼出截图面板（默认值，可在欢迎页自定义） |
-| `G` | 取消智能锁定，进入自由框选 |
+| 左键点击候选框 | 确认当前候选选区，变为实线框并显示 8 个手柄 |
+| `G` | 取消锁定（候选或已确认），进入自由框选 |
 | 鼠标拖动 | 框选区域 / 拖动选区 / 拖手柄缩放（自由框选松手后才出工具栏） |
 | 方向键 | 微调选区位置（`Shift` + 方向键 10 像素） |
 | `Enter` / `Ctrl+C` | 复制截图（含批注）到剪贴板 |
@@ -57,7 +59,7 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 - 官方网站：**<https://zhutonghuo.xyz/zj/>**
 - GitHub Releases：<https://github.com/zhutonghuo/ZJie/releases>
 
-最新 v1.1.1 发布包为单文件 `ZJie.exe`（约 25.8 MB），另有 zip 压缩包（约 6.5 MB），解压后双击即用。旧版 v1.1.0 与 v1.0.0 仍保留在 Releases。
+最新 v1.2.0 发布包为单文件 `ZJie.exe`（约 25.8 MB），另有 zip 压缩包（约 6.5 MB），解压后双击即用。旧版 v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
 
 ## 从源码构建
 
@@ -77,7 +79,7 @@ dotnet publish ZJie.csproj -c Release -p:Platform=x64 -r win-x64 `
 - GDI `BitBlt` 虚拟屏幕截图、深色遮罩高亮
 - Win32 全局热键 `RegisterHotKey` + 托盘图标，支持运行时换绑
 - `System.Text.Json` 持久化设置；`HKCU\...\Run` 开机自启
-- UI Automation（`System.Windows.Automation`）识别光标下的窗口与控件
+- Win32 `EnumWindows` Z 序枚举 + UI Automation（`System.Windows.Automation`，ControlView/RawView）识别光标下的窗口与控件
 - `Windows.Media.Ocr` 离线文字识别，识别结果叠加为可选择的文字框
 - 自绘的批注渲染器（`DrawingVisual` / `WriteableBitmap`）
 

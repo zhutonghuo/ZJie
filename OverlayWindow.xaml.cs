@@ -50,6 +50,12 @@ public partial class OverlayWindow : Window
     private Rect _sel;
     private bool _autoLocked;
     private bool _justUnlocked;
+    private DispatcherTimer? _probeTimer;
+    private int _probeSeq;
+    private bool _probeBusy;
+    private bool _probeDirty;
+    private Point _probeKickPt;
+    private bool _hasProbeKickPt;
 
     private ToolKind _tool = ToolKind.Select;
     private int _thicknessLevel = 1;
@@ -125,18 +131,134 @@ public partial class OverlayWindow : Window
 
     public void ApplyRefinedSmartRect(Rect screenRect)
     {
-        if (_closed || !_hasSelection || !_autoLocked) return;
-        if (_interactionVersion != 0 || _ocrMode || _ocrBusy || _textEditing || _drag != DragMode.None || _anns.Count > 0) return;
+        ApplySmartCandidate(screenRect);
+    }
+
+    private bool ApplySmartCandidate(Rect screenRect)
+    {
+        if (_closed || !_hasSelection || !_autoLocked) return false;
+        if (_drag != DragMode.None || _ocrMode || _ocrBusy || _textEditing || _anns.Count > 0) return false;
         var local = new Rect(screenRect.X - _vx, screenRect.Y - _vy, screenRect.Width, screenRect.Height);
         local.Intersect(new Rect(0, 0, _pxW, _pxH));
-        if (local.Width < 8 || local.Height < 8) return;
+        if (local.Width < 8 || local.Height < 8) return false;
         var snapped = SnapRect(local);
-        if (snapped == _sel) return;
+        if (snapped == _sel) return false;
         _sel = snapped;
-        _autoLocked = true;
-        Diag.Log($"overlay refined selection => {Dims()}");
+        _hasSelection = true;
+        Diag.Log($"smart preview => {Dims()}");
         SyncSurface();
         UpdateChrome();
+        UpdateCursor(_lastMousePx);
+        return true;
+    }
+
+    private bool CanSmartProbe()
+    {
+        return !_closed && _autoLocked && !_justUnlocked && _hasSelection && _drag == DragMode.None && _tool == ToolKind.Select
+            && !_ocrMode && !_ocrBusy && !_textEditing && _anns.Count == 0;
+    }
+
+    private void CancelSmartProbe()
+    {
+        _probeSeq++;
+        _probeDirty = false;
+        _hasProbeKickPt = false;
+        _probeTimer?.Stop();
+    }
+
+    private void KickSmartProbe()
+    {
+        if (!CanSmartProbe()) return;
+        Point p = _lastMousePx;
+        if (_hasProbeKickPt)
+        {
+            double dx = p.X - _probeKickPt.X, dy = p.Y - _probeKickPt.Y;
+            if (dx * dx + dy * dy < 9) return;
+        }
+        _probeKickPt = p;
+        _hasProbeKickPt = true;
+        _probeSeq++;
+        if (_probeBusy)
+        {
+            _probeDirty = true;
+            return;
+        }
+        if (_probeTimer == null)
+        {
+            _probeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(60) };
+            _probeTimer.Tick += ProbeTimer_Tick;
+        }
+        _probeDirty = true;
+        _probeTimer.Stop();
+        _probeTimer.Start();
+    }
+
+    private void ProbeTimer_Tick(object? sender, EventArgs e)
+    {
+        _probeTimer?.Stop();
+        _probeDirty = false;
+        if (_probeBusy || !CanSmartProbe()) return;
+        _ = RunSmartProbeAsync();
+    }
+
+    private async Task RunSmartProbeAsync()
+    {
+        if (_probeBusy || _closed) return;
+        _probeBusy = true;
+        try
+        {
+            int seq = _probeSeq;
+            Point p = _lastMousePx;
+            POINT pt = new POINT { X = (int)Math.Round(_vx + p.X), Y = (int)Math.Round(_vy + p.Y) };
+            SmartSnapshot smart;
+            try
+            {
+                smart = SmartRegionDetector.GetFastSnapshot(pt, _vx, _vy, (int)_pxW, (int)_pxH);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("probe fast error: " + ex.Message);
+                return;
+            }
+            if (_closed || seq != _probeSeq || !CanSmartProbe()) return;
+            Rect? refined = null;
+            try
+            {
+                refined = await SmartRegionDetector.RefineAsync(smart, pt, _vx, _vy, (int)_pxW, (int)_pxH);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("probe refine error: " + ex.Message);
+            }
+            if (_closed || seq != _probeSeq || !CanSmartProbe()) return;
+            Rect target = refined is Rect r ? r : smart.WindowRect;
+            ApplySmartCandidate(target);
+        }
+        finally
+        {
+            _probeBusy = false;
+            if (!_closed && _probeDirty && CanSmartProbe())
+            {
+                _probeDirty = false;
+                _probeTimer?.Stop();
+                _probeTimer?.Start();
+            }
+        }
+    }
+
+    private void ConfirmSmartCandidate(Point p)
+    {
+        CancelSmartProbe();
+        _autoLocked = false;
+        _justUnlocked = false;
+        _interactionVersion++;
+        _drag = DragMode.None;
+        _dragHandle = -1;
+        SyncSurface();
+        UpdateChrome();
+        UpdateCursor(p);
+        ShowToast("已确认选区 · 拖动边角可微调，选工具即可批注", false);
+        Diag.Log($"smart confirm => {Dims()}");
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -156,6 +278,7 @@ public partial class OverlayWindow : Window
     {
         _closed = true;
         _ocrRequest++;
+        CancelSmartProbe();
         _toastTimer.Stop();
         if (Surface.IsMouseCaptured) Surface.ReleaseMouseCapture();
     }
@@ -351,6 +474,7 @@ public partial class OverlayWindow : Window
                     SyncSurface();
                 }
             }
+            if (CanSmartProbe() && !IsOverChrome(p)) KickSmartProbe();
             UpdateCursor(p);
             return;
         }
@@ -416,6 +540,12 @@ public partial class OverlayWindow : Window
     {
         Point q = RoundClamp(p);
         bool wasSelection = _hasSelection;
+        if (_autoLocked && wasSelection && _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _sel.Contains(q))
+        {
+            ConfirmSmartCandidate(p);
+            return;
+        }
+        CancelSmartProbe();
         int handle = wasSelection ? HitHandle(p) : -1;
         if (handle >= 0)
         {
@@ -1203,6 +1333,7 @@ public partial class OverlayWindow : Window
 
     private void UnlockToManual()
     {
+        CancelSmartProbe();
         CancelTextEdit();
         CancelDraft();
         _interactionVersion++;
@@ -1222,6 +1353,7 @@ public partial class OverlayWindow : Window
 
     private void SetTool(ToolKind kind, bool focus = true)
     {
+        CancelSmartProbe();
         if (_textEditing) CommitText(false);
         CancelDraft();
         ExitOcrMode(true);
@@ -1370,7 +1502,7 @@ public partial class OverlayWindow : Window
         int w = (int)Math.Round(_sel.Width);
         int h = (int)Math.Round(_sel.Height);
         bool showSmart = !creating && _autoLocked && _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _anns.Count == 0 && !_textEditing;
-        BadgeText.Text = showSmart ? $"{w} × {h}   ·   智能锁定 / G 自由框选" : $"{w} × {h}";
+        BadgeText.Text = showSmart ? $"{w} × {h}   ·   候选选区 · 左键确认 / G 自由框选" : $"{w} × {h}";
         BadgeLock.Visibility = showSmart ? Visibility.Visible : Visibility.Collapsed;
 
         if (creating)
@@ -1483,6 +1615,7 @@ public partial class OverlayWindow : Window
         Surface.OcrHover = _ocrHover;
         Surface.OcrMarquee = _ocrMarquee;
         Surface.PxPerDip = _pxPerDip;
+        Surface.Preview = _autoLocked && _hasSelection && !_ocrMode && !_ocrBusy && !_textEditing && _anns.Count == 0;
         Surface.InvalidateVisual();
     }
 
@@ -1506,6 +1639,10 @@ public partial class OverlayWindow : Window
         else if (_tool == ToolKind.Select)
         {
             if (IsOverChrome(p))
+            {
+                cursor = Cursors.Arrow;
+            }
+            else if (_autoLocked && _hasSelection && _sel.Contains(p))
             {
                 cursor = Cursors.Arrow;
             }
