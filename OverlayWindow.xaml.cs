@@ -68,6 +68,7 @@ public partial class OverlayWindow : Window
 
     private bool _ocrMode;
     private bool _ocrBusy;
+    private bool _ocrNewline = true;
     private int _ocrRequest;
     private Rect _ocrRect = Rect.Empty;
     private int _ocrHover = -1;
@@ -103,6 +104,7 @@ public partial class OverlayWindow : Window
         Surface.Annotations = _anns;
         Surface.OcrWords = _ocrWords;
         Surface.OcrSelected = _ocrSelected;
+        _ocrNewline = AppSettings.Load().OcrNewline;
 
         var local = new Rect(fastScreenRect.X - _vx, fastScreenRect.Y - _vy, fastScreenRect.Width, fastScreenRect.Height);
         local.Intersect(new Rect(0, 0, _pxW, _pxH));
@@ -289,6 +291,10 @@ public partial class OverlayWindow : Window
                 break;
             case Key.F:
                 _ = ToggleOcrAsync();
+                e.Handled = true;
+                break;
+            case Key.N when _ocrMode && !_ocrBusy:
+                SetOcrNewline(!_ocrNewline);
                 e.Handled = true;
                 break;
         }
@@ -708,6 +714,7 @@ public partial class OverlayWindow : Window
     {
         if (!_hasSelection || _ocrWords.Count == 0) return;
         if (!_sel.Contains(p)) return;
+        _drag = DragMode.Ocr;
         if (e.ClickCount >= 2)
         {
             int idx = WordAt(p);
@@ -859,7 +866,7 @@ public partial class OverlayWindow : Window
         _ocrHover = -1;
         _ocrMarquee = null;
         SyncSurface();
-        ShowToast($"已全选 {_ocrWords.Count} 个词 · 按 Ctrl+C 复制", false);
+        ShowToast($"已全选 {_ocrWords.Count} 段 · 按 Ctrl+C 复制", false);
     }
 
     private void CopySelectedOcrText(bool warnIfEmpty)
@@ -898,27 +905,48 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private static string BuildOcrText(List<OcrWordInfo> selected)
+    private string BuildOcrText(List<OcrWordInfo> selected)
     {
         var sb = new System.Text.StringBuilder();
-        int currentLine = -1;
-        bool firstInLine = true;
-        string prev = "";
+        OcrWordInfo? prev = null;
         foreach (var w in selected)
         {
-            if (w.LineIndex != currentLine)
+            if (prev == null)
             {
-                if (currentLine != -1) sb.Append('\n');
-                currentLine = w.LineIndex;
-                firstInLine = true;
-                prev = "";
+                sb.Append(w.Text);
+                prev = w;
+                continue;
             }
-            if (!firstInLine && NeedSpace(prev, w.Text)) sb.Append(' ');
+            bool lineChanged = w.LineIndex != prev.LineIndex;
+            bool breakHere = lineChanged || EndsSentence(prev.Text);
+            if (_ocrNewline && breakHere)
+            {
+                sb.Append('\n');
+                sb.Append(w.Text);
+                prev = w;
+                continue;
+            }
+            if (lineChanged)
+            {
+                if (NeedSpace(prev.Text, w.Text)) sb.Append(' ');
+            }
+            else
+            {
+                double gap = w.Rect.Left - prev.Rect.Right;
+                double h = Math.Max(1.0, Math.Max(prev.Rect.Height, w.Rect.Height));
+                if (gap > h * 0.16 || NeedSpace(prev.Text, w.Text)) sb.Append(' ');
+            }
             sb.Append(w.Text);
-            prev = w.Text;
-            firstInLine = false;
+            prev = w;
         }
         return sb.ToString();
+    }
+
+    private static bool EndsSentence(string t)
+    {
+        if (t.Length == 0) return false;
+        char c = t[^1];
+        return c is '。' or '！' or '？' or '；' or '!' or '?' or ';' or '…' or '‼' or '⁇' or '⁈' or '⁉';
     }
 
     private static bool NeedSpace(string prev, string next)
@@ -1018,6 +1046,10 @@ public partial class OverlayWindow : Window
             w.Rect = new Rect(w.Rect.X + region.X, w.Rect.Y + region.Y, w.Rect.Width, w.Rect.Height);
         }
         _ocrWords.AddRange(words);
+        if (Diag.Enabled)
+        {
+            Diag.Log("ocr segs: " + string.Join(" | ", words.Take(16).Select(w => $"{w.Text}@{(int)w.Rect.X},{(int)w.Rect.Y},{(int)w.Rect.Width}x{(int)w.Rect.Height}")));
+        }
         _ocrRect = region;
         _ocrBusy = false;
         _ocrMode = true;
@@ -1218,6 +1250,22 @@ public partial class OverlayWindow : Window
         await ToggleOcrAsync();
     }
 
+    private void OcrWrap_Click(object sender, RoutedEventArgs e)
+    {
+        SetOcrNewline(BtnOcrWrap.IsChecked == true);
+    }
+
+    private void SetOcrNewline(bool value)
+    {
+        if (_ocrNewline == value) return;
+        _ocrNewline = value;
+        var settings = AppSettings.Load();
+        settings.OcrNewline = value;
+        settings.Save();
+        UpdateChrome();
+        FocusCanvas();
+    }
+
     private void Undo_Click(object sender, RoutedEventArgs e)
     {
         if (_textEditing)
@@ -1288,6 +1336,8 @@ public partial class OverlayWindow : Window
         BtnMarker.IsChecked = !_ocrMode && !_ocrBusy && _tool == ToolKind.Marker;
         BtnText.IsChecked = !_ocrMode && !_ocrBusy && _tool == ToolKind.Text;
         BtnOcr.IsChecked = _ocrMode || _ocrBusy;
+        BtnOcrWrap.Visibility = _ocrMode || _ocrBusy ? Visibility.Visible : Visibility.Collapsed;
+        BtnOcrWrap.IsChecked = _ocrNewline;
         BtnUndo.IsEnabled = _anns.Count > 0 && !_textEditing;
         BtnCopy.IsEnabled = has && !_ocrBusy;
         BtnSave.IsEnabled = has;
@@ -1332,7 +1382,7 @@ public partial class OverlayWindow : Window
             ModeHint.Visibility = Visibility.Visible;
             if (_ocrBusy) ModeHintText.Text = "正在识别文字，请稍候…";
             else if (_ocrWords.Count == 0) ModeHintText.Text = "没有识别到文字，可调整区域后再试 · Esc 返回";
-            else ModeHintText.Text = $"在图中拖选文字即复制 · 单击词 / 双击整行 · 已识别 {_ocrWords.Count} 个词 · Esc 返回";
+            else ModeHintText.Text = $"在图中拖选文字即复制 · 单击一段 / 双击整行 · 已识别 {_ocrWords.Count} 段 · Esc 返回";
         }
         else
         {
@@ -1346,19 +1396,21 @@ public partial class OverlayWindow : Window
         double sw = Surface.ActualWidth;
         double sh = Surface.ActualHeight;
         if (sw <= 0 || sh <= 0 || !_hasSelection) return;
+        Root.UpdateLayout();
         var selDip = new Rect(_sel.X * _dipX, _sel.Y * _dipY, _sel.Width * _dipX, _sel.Height * _dipY);
-        ToolbarHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var tb = ToolbarHost.DesiredSize;
-        if (tb.Width <= 1 || tb.Height <= 1) tb = new Size(780, 46);
+        bool showBar = ToolbarHost.Visibility == Visibility.Visible;
+        double tbW = showBar && ToolbarHost.ActualWidth > 1 ? ToolbarHost.ActualWidth : 780;
+        double tbH = showBar && ToolbarHost.ActualHeight > 1 ? ToolbarHost.ActualHeight : 46;
         bool showMode = ModeHint.Visibility == Visibility.Visible;
-        Size mh = default;
+        double mhW = 0;
+        double mhH = 0;
         if (showMode)
         {
-            ModeHint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            mh = ModeHint.DesiredSize;
+            mhW = ModeHint.ActualWidth > 1 ? ModeHint.ActualWidth : 120;
+            mhH = ModeHint.ActualHeight > 1 ? ModeHint.ActualHeight : 26;
         }
         double gap = 10;
-        double blockH = tb.Height + (showMode ? mh.Height + 8 : 0);
+        double blockH = tbH + (showMode ? mhH + 8 : 0);
         double top;
         if (selDip.Bottom + gap + blockH <= sh - 8) top = selDip.Bottom + gap;
         else if (selDip.Top - gap - blockH >= 8) top = selDip.Top - gap - blockH;
@@ -1368,39 +1420,57 @@ public partial class OverlayWindow : Window
             if (top < 8) top = 8;
             if (top + blockH > sh - 8) top = Math.Max(8, sh - 8 - blockH);
         }
-        double x = selDip.Left + (selDip.Width - tb.Width) / 2;
-        x = Math.Clamp(x, 10, Math.Max(10, sw - tb.Width - 10));
+        double x = selDip.Left + (selDip.Width - tbW) / 2;
+        x = Math.Clamp(x, 10, Math.Max(10, sw - tbW - 10));
         ToolbarHost.Margin = new Thickness(x, top, 0, 0);
+        if (showBar && BtnOcrWrap.Visibility == Visibility.Visible)
+        {
+            try
+            {
+                var rel = BtnOcr.TransformToAncestor(ToolbarHost).TransformBounds(new Rect(0, 0, BtnOcr.ActualWidth, BtnOcr.ActualHeight));
+                double chipW = BtnOcrWrap.ActualWidth > 1 ? BtnOcrWrap.ActualWidth : 92;
+                double chipH = BtnOcrWrap.ActualHeight > 1 ? BtnOcrWrap.ActualHeight : 32;
+                double chipX = x + rel.X + rel.Width / 2 - chipW / 2;
+                chipX = Math.Clamp(chipX, 8, Math.Max(8, sw - chipW - 8));
+                double chipY = top - chipH - 6;
+                if (chipY < 4) chipY = top + tbH + 6;
+                BtnOcrWrap.Margin = new Thickness(chipX, chipY, 0, 0);
+            }
+            catch
+            {
+            }
+        }
 
         if (showMode)
         {
-            double hx = selDip.Left + (selDip.Width - mh.Width) / 2;
-            hx = Math.Clamp(hx, 10, Math.Max(10, sw - mh.Width - 10));
-            double hy = top + tb.Height + 8;
-            if (hy + mh.Height > sh - 8) hy = Math.Max(8, top - mh.Height - 8);
+            double hx = selDip.Left + (selDip.Width - mhW) / 2;
+            hx = Math.Clamp(hx, 10, Math.Max(10, sw - mhW - 10));
+            double hy = top + tbH + 8;
+            if (hy + mhH > sh - 8) hy = Math.Max(8, top - mhH - 8);
             ModeHint.Margin = new Thickness(hx, hy, 0, 0);
         }
 
-        SizeBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var bz = SizeBadge.DesiredSize;
-        double bx = Math.Clamp(selDip.Left, 8, Math.Max(8, sw - bz.Width - 8));
-        double by = selDip.Top - bz.Height - 6;
+        double bzW = SizeBadge.ActualWidth > 1 ? SizeBadge.ActualWidth : 140;
+        double bzH = SizeBadge.ActualHeight > 1 ? SizeBadge.ActualHeight : 26;
+        double bx = Math.Clamp(selDip.Left, 8, Math.Max(8, sw - bzW - 8));
+        double by = selDip.Top - bzH - 6;
         if (by < 8) by = selDip.Top + 8;
-        var badgeRect = new Rect(bx, by, bz.Width, bz.Height);
-        var tbRect = new Rect(x, top, tb.Width, tb.Height);
+        var badgeRect = new Rect(bx, by, bzW, bzH);
+        var tbRect = new Rect(x, top, tbW, tbH);
         if (badgeRect.IntersectsWith(tbRect))
         {
-            bx = Math.Clamp(selDip.Left + 8, 8, Math.Max(8, sw - bz.Width - 8));
+            bx = Math.Clamp(selDip.Left + 8, 8, Math.Max(8, sw - bzW - 8));
             by = selDip.Top + 8;
-            if (by + bz.Height > sh - 8) by = Math.Max(8, selDip.Top - bz.Height - 6);
-            badgeRect = new Rect(bx, by, bz.Width, bz.Height);
+            if (by + bzH > sh - 8) by = Math.Max(8, selDip.Top - bzH - 6);
+            badgeRect = new Rect(bx, by, bzW, bzH);
             if (badgeRect.IntersectsWith(tbRect))
             {
                 by = tbRect.Bottom + 8;
-                if (by + bz.Height > sh - 8) by = Math.Max(8, tbRect.Top - bz.Height - 8);
+                if (by + bzH > sh - 8) by = Math.Max(8, tbRect.Top - bzH - 8);
             }
         }
         SizeBadge.Margin = new Thickness(bx, by, 0, 0);
+        UpdateCursor(_lastMousePx);
     }
 
     private void SyncSurface()
@@ -1418,47 +1488,89 @@ public partial class OverlayWindow : Window
 
     private void UpdateCursor(Point p)
     {
+        Cursor cursor;
         if (!_hasSelection || _sel.Width < 1)
         {
-            Surface.Cursor = Cursors.Cross;
-            return;
+            cursor = Cursors.Cross;
         }
-        if (_ocrMode || _ocrBusy)
+        else if (_ocrMode || _ocrBusy)
         {
-            if (!_sel.Contains(p)) Surface.Cursor = Cursors.Arrow;
-            else if (!_ocrBusy && _ocrWords.Count > 0 && WordAt(p) >= 0) Surface.Cursor = Cursors.IBeam;
-            else Surface.Cursor = Cursors.IBeam;
-            return;
+            if (IsOverChrome(p) || !_sel.Contains(p)) cursor = Cursors.Arrow;
+            else if (!_ocrBusy && _ocrWords.Count > 0 && WordAt(p) >= 0) cursor = Cursors.IBeam;
+            else cursor = Cursors.Arrow;
         }
-        if (_textEditing)
+        else if (_textEditing)
         {
-            Surface.Cursor = Cursors.Arrow;
-            return;
+            cursor = Cursors.Arrow;
         }
-        if (_tool == ToolKind.Select)
+        else if (_tool == ToolKind.Select)
         {
-            int handle = HitHandle(p);
-            if (handle >= 0)
+            if (IsOverChrome(p))
             {
-                Surface.Cursor = handle switch
-                {
-                    0 or 4 => Cursors.SizeNWSE,
-                    2 or 6 => Cursors.SizeNESW,
-                    1 or 5 => Cursors.SizeNS,
-                    3 or 7 => Cursors.SizeWE,
-                    _ => Cursors.SizeAll
-                };
-                return;
+                cursor = Cursors.Arrow;
             }
-            Surface.Cursor = _sel.Contains(p) ? Cursors.SizeAll : Cursors.Cross;
-            return;
+            else
+            {
+                int handle = HitHandle(p);
+                if (handle >= 0)
+                {
+                    cursor = handle switch
+                    {
+                        0 or 4 => Cursors.SizeNWSE,
+                        2 or 6 => Cursors.SizeNESW,
+                        1 or 5 => Cursors.SizeNS,
+                        3 or 7 => Cursors.SizeWE,
+                        _ => Cursors.SizeAll
+                    };
+                }
+                else
+                {
+                    cursor = _sel.Contains(p) ? Cursors.SizeAll : Cursors.Cross;
+                }
+            }
         }
-        if (_tool == ToolKind.Text)
+        else if (_tool == ToolKind.Text)
         {
-            Surface.Cursor = _sel.Contains(p) ? Cursors.IBeam : Cursors.Arrow;
-            return;
+            cursor = !IsOverChrome(p) && _sel.Contains(p) ? Cursors.IBeam : Cursors.Arrow;
         }
-        Surface.Cursor = _sel.Contains(p) ? Cursors.Cross : Cursors.Arrow;
+        else
+        {
+            cursor = !IsOverChrome(p) && _sel.Contains(p) ? Cursors.Cross : Cursors.Arrow;
+        }
+
+        if (!ReferenceEquals(Surface.Cursor, cursor))
+        {
+            Surface.Cursor = cursor;
+            Mouse.UpdateCursor();
+            if (Diag.Enabled)
+            {
+                string name = cursor == Cursors.IBeam ? "ibeam"
+                    : cursor == Cursors.Arrow ? "arrow"
+                    : cursor == Cursors.Cross ? "cross"
+                    : cursor == Cursors.SizeAll ? "sizeall" : "other";
+                Diag.Log($"cursor {name} at {(int)p.X},{(int)p.Y} ocr={_ocrMode} tool={_tool} chrome={IsOverChrome(p)}");
+            }
+        }
+    }
+
+    private bool IsOverChrome(Point p)
+    {
+        var dip = new Point(p.X * _dipX, p.Y * _dipY);
+        return HitChrome(ToolbarHost, dip) || HitChrome(BtnOcrWrap, dip) || HitChrome(ModeHint, dip) || HitChrome(SizeBadge, dip) || HitChrome(Toast, dip);
+    }
+
+    private bool HitChrome(FrameworkElement element, Point dipPoint)
+    {
+        if (element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
+        try
+        {
+            var bounds = element.TransformToAncestor(Root).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+            return bounds.Contains(dipPoint);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private int HitHandle(Point p)

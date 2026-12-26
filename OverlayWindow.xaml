@@ -147,6 +147,33 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="FloatChip" TargetType="ToggleButton">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="10,0,12,0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="#F2161A22" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.4" Color="#000000"/>
+                            </Border.Effect>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FF3E4450"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#FF2F7BFF"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#66FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="SeparatorLine" TargetType="Border">
             <Setter Property="Width" Value="1"/>
             <Setter Property="Height" Value="22"/>
@@ -201,7 +228,7 @@
                  FontFamily="Microsoft YaHei UI" FontWeight="SemiBold" CaretBrush="White" SelectionBrush="#FF2F7BFF"
                  TextChanged="TextEditor_TextChanged" PreviewKeyDown="TextEditor_PreviewKeyDown" LostFocus="TextEditor_LostFocus"/>
 
-        <Border x:Name="ToolbarHost" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#F2161A22" CornerRadius="16" BorderBrush="#38FFFFFF" BorderThickness="1" Padding="8,5,8,5" Visibility="Collapsed">
+        <Border x:Name="ToolbarHost" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#F2161A22" CornerRadius="16" BorderBrush="#38FFFFFF" BorderThickness="1" Padding="8,5,8,5" Visibility="Collapsed" Cursor="Arrow">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.45" Color="#000000"/>
             </Border.Effect>
@@ -275,5 +302,12 @@
                 </Button>
             </StackPanel>
         </Border>
+
+        <ToggleButton x:Name="BtnOcrWrap" Style="{StaticResource FloatChip}" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" Click="OcrWrap_Click" ToolTip="不同段之间自动换行 (N)">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Path Width="15" Height="15" Stretch="Uniform" Fill="Transparent" Stroke="#EAF1FF" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M15,5 V12 H5 M8.5,8.5 L5,12 L8.5,15.5" Margin="0,0,5,0"/>
+                <TextBlock Text="段间换行" Foreground="#F2FFFFFF" FontSize="11.5" FontWeight="Medium" VerticalAlignment="Center"/>
+            </StackPanel>
+        </ToggleButton>
     </Grid>
 </Window>

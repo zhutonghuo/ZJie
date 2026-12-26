@@ -14,6 +14,18 @@ namespace ZJie.Services;
 
 public static class OcrService
 {
+    private sealed class RawWord
+    {
+        public string Text { get; init; } = "";
+        public Rect Rect { get; init; }
+    }
+
+    private sealed class RawLine
+    {
+        public List<RawWord> Words { get; init; } = new();
+        public Rect Box { get; set; }
+    }
+
     private static OcrEngine? CreateEngine()
     {
         try
@@ -71,34 +83,176 @@ public static class OcrService
         Diag.Log($"ocr start src={sw}x{sh} scale={scale:F3} work={working.PixelWidth}x{working.PixelHeight} lang={engine.RecognizerLanguage.LanguageTag}");
         var software = await ToSoftwareBitmapAsync(working);
         var result = await engine.RecognizeAsync(software);
-        var orderedLines = result.Lines
-            .Where(l => l.Words.Count > 0)
-            .OrderBy(l => l.Words.Min(w => w.BoundingRect.Y))
-            .ThenBy(l => l.Words.Min(w => w.BoundingRect.X))
-            .ToList();
+        var words = BuildWords(result, scale);
+        Diag.Log($"ocr done rawLines={result.Lines.Count} segs={words.Count} lines={words.Select(w => w.LineIndex).DefaultIfEmpty(-1).Max() + 1}");
+        return words;
+    }
 
-        var words = new List<OcrWordInfo>();
-        int lineIndex = 0;
-        foreach (var line in orderedLines)
+    private static List<OcrWordInfo> BuildWords(OcrResult result, double scale)
+    {
+        var raw = new List<RawLine>();
+        foreach (var line in result.Lines)
         {
-            int wordIndex = 0;
-            foreach (var word in line.Words.OrderBy(w => w.BoundingRect.X))
+            var ws = new List<RawWord>();
+            foreach (var word in line.Words)
             {
-                if (string.IsNullOrWhiteSpace(word.Text)) continue;
+                string t = (word.Text ?? "").Trim();
+                if (t.Length == 0) continue;
                 var r = word.BoundingRect;
-                words.Add(new OcrWordInfo
+                ws.Add(new RawWord
                 {
-                    LineIndex = lineIndex,
-                    WordIndex = wordIndex++,
-                    Text = word.Text,
+                    Text = t,
                     Rect = new Rect(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale)
                 });
             }
-            lineIndex++;
+            if (ws.Count == 0) continue;
+            ws.Sort((a, b) => a.Rect.X.CompareTo(b.Rect.X));
+            Rect box = ws[0].Rect;
+            for (int i = 1; i < ws.Count; i++) box.Union(ws[i].Rect);
+            raw.Add(new RawLine { Words = ws, Box = box });
         }
 
-        Diag.Log($"ocr done lines={lineIndex} words={words.Count}");
-        return words;
+        var rows = new List<List<RawLine>>();
+        foreach (var line in raw.OrderBy(l => l.Box.Top).ThenBy(l => l.Box.Left))
+        {
+            List<RawLine>? target = null;
+            double best = 0;
+            foreach (var row in rows)
+            {
+                Rect rb = UnionBox(row);
+                double ov = Math.Min(line.Box.Bottom, rb.Bottom) - Math.Max(line.Box.Top, rb.Top);
+                double minH = Math.Min(line.Box.Height, rb.Height);
+                if (minH > 0 && ov >= minH * 0.55 && ov > best)
+                {
+                    best = ov;
+                    target = row;
+                }
+            }
+            if (target != null) target.Add(line);
+            else rows.Add(new List<RawLine> { line });
+        }
+
+        var orderedRows = rows
+            .Select(row => new { Lines = row.OrderBy(l => l.Box.Left).ToList(), Box = UnionBox(row) })
+            .OrderBy(r => r.Box.Top)
+            .ThenBy(r => r.Box.Left)
+            .ToList();
+
+        var output = new List<OcrWordInfo>();
+        int lineIndex = 0;
+        foreach (var row in orderedRows)
+        {
+            double rowH = Math.Max(1.0, row.Box.Height);
+            double gapTol = rowH * 1.25;
+            var logical = new List<List<RawWord>>();
+            double prevRight = double.NegativeInfinity;
+            foreach (var ln in row.Lines)
+            {
+                if (logical.Count == 0 || ln.Box.Left - prevRight > gapTol)
+                {
+                    logical.Add(new List<RawWord>(ln.Words));
+                    prevRight = ln.Box.Right;
+                }
+                else
+                {
+                    logical[^1].AddRange(ln.Words);
+                    prevRight = Math.Max(prevRight, ln.Box.Right);
+                }
+            }
+
+            foreach (var lw in logical)
+            {
+                var segs = MergeSegments(lw);
+                int wordIndex = 0;
+                foreach (var seg in segs)
+                {
+                    output.Add(new OcrWordInfo
+                    {
+                        LineIndex = lineIndex,
+                        WordIndex = wordIndex++,
+                        Text = seg.Text,
+                        Rect = seg.Rect
+                    });
+                }
+                lineIndex++;
+            }
+        }
+
+        return output;
+    }
+
+    private static List<(string Text, Rect Rect)> MergeSegments(List<RawWord> words)
+    {
+        var result = new List<(string Text, Rect Rect)>();
+        var sb = new System.Text.StringBuilder();
+        Rect rect = Rect.Empty;
+        RawWord? prev = null;
+
+        void Flush()
+        {
+            if (prev == null) return;
+            result.Add((sb.ToString(), rect));
+            sb.Clear();
+            rect = Rect.Empty;
+            prev = null;
+        }
+
+        foreach (var w in words.OrderBy(x => x.Rect.X))
+        {
+            if (prev == null)
+            {
+                sb.Append(w.Text);
+                rect = w.Rect;
+                prev = w;
+                continue;
+            }
+
+            double gap = w.Rect.Left - prev.Rect.Right;
+            double h = Math.Max(1.0, Math.Max(prev.Rect.Height, w.Rect.Height));
+            bool sentenceEnd = EndsSentence(prev.Text);
+            bool cjkJoin = IsCjkChar(LastChar(prev.Text)) || IsCjkChar(FirstChar(w.Text));
+            double joinTol = cjkJoin ? 1.25 : 0.95;
+            bool merge = !sentenceEnd && gap <= h * joinTol;
+            if (!merge)
+            {
+                Flush();
+                sb.Append(w.Text);
+                rect = w.Rect;
+                prev = w;
+                continue;
+            }
+
+            if (gap > h * 0.28) sb.Append(' ');
+            sb.Append(w.Text);
+            rect.Union(w.Rect);
+            prev = w;
+        }
+
+        Flush();
+        return result;
+    }
+
+    private static Rect UnionBox(List<RawLine> lines)
+    {
+        Rect box = lines[0].Box;
+        for (int i = 1; i < lines.Count; i++) box.Union(lines[i].Box);
+        return box;
+    }
+
+    private static char FirstChar(string t) => t.Length > 0 ? t[0] : '\0';
+
+    private static char LastChar(string t) => t.Length > 0 ? t[^1] : '\0';
+
+    private static bool IsCjkChar(char c)
+    {
+        return c >= 0x2E80 && c <= 0xFFEF;
+    }
+
+    private static bool EndsSentence(string t)
+    {
+        if (t.Length == 0) return false;
+        char c = t[^1];
+        return c is '。' or '！' or '？' or '；' or '!' or '?' or ';' or '…' or '‼' or '⁇' or '⁈' or '⁉';
     }
 
     private static BitmapSource Resize(BitmapSource source, int width, int height)

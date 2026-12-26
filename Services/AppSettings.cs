@@ -8,6 +8,7 @@ public sealed class AppSettings
     public uint HotkeyModifiers { get; set; } = HotkeyUtil.DefaultModifiers;
     public uint HotkeyKey { get; set; } = HotkeyUtil.DefaultKey;
     public bool AutoStart { get; set; }
+    public bool OcrNewline { get; set; } = true;
 
     private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZJie");
     private static string FilePath => Path.Combine(Dir, "settings.json");
