@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
+using ZJie.Services;
 
 namespace ZJie;
 
@@ -9,19 +12,92 @@ public partial class WelcomeWindow : Window
 {
     private readonly Action _onCapture;
     private readonly Action _onHideToTray;
+    private readonly Func<uint, uint, bool> _applyHotkey;
+    private readonly Func<bool, string?> _applyAutoStart;
+    private uint _hotkeyMods = HotkeyUtil.DefaultModifiers;
+    private uint _hotkeyVk = HotkeyUtil.DefaultKey;
+    private bool _capturingHotkey;
+    private bool _hotkeyOk;
 
     public bool AllowClose { get; set; }
 
+    public string HotkeyText => HotkeyUtil.Format(_hotkeyMods, _hotkeyVk);
+
     public bool HotkeyOk
     {
-        set => HotkeyWarning.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        get => _hotkeyOk;
+        set
+        {
+            _hotkeyOk = value;
+            HotkeyWarning.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            if (!value)
+            {
+                HotkeyWarning.Text = $"{HotkeyText} 已被其他程序占用：仍可点击「立即截图」，在下方换一个快捷键，或关闭冲突程序后重启 Z截。";
+            }
+        }
     }
 
-    public WelcomeWindow(Action onCapture, Action onHideToTray)
+    public WelcomeWindow(Action onCapture, Action onHideToTray, Func<uint, uint, bool> applyHotkey, Func<bool, string?> applyAutoStart)
     {
         InitializeComponent();
         _onCapture = onCapture;
         _onHideToTray = onHideToTray;
+        _applyHotkey = applyHotkey;
+        _applyAutoStart = applyAutoStart;
+    }
+
+    public void SyncSettings(uint modifiers, uint key, bool autoStart, bool hotkeyOk)
+    {
+        _capturingHotkey = false;
+        _hotkeyMods = modifiers;
+        _hotkeyVk = key;
+        AutoStartToggle.IsChecked = autoStart;
+        HotkeyOk = hotkeyOk;
+        SettingsMsg.Visibility = Visibility.Collapsed;
+        SettingsMsg.Text = "";
+        RenderHotkeyUi();
+    }
+
+    private void RenderHotkeyUi()
+    {
+        MainHotkeyPanel.Children.Clear();
+        var tokens = HotkeyUtil.Tokens(_hotkeyMods, _hotkeyVk);
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            if (i > 0)
+            {
+                MainHotkeyPanel.Children.Add(new TextBlock
+                {
+                    Text = "+",
+                    FontFamily = new FontFamily("Segoe UI"),
+                    FontSize = 17,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+                    Margin = new Thickness(7, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            MainHotkeyPanel.Children.Add(new Border
+            {
+                Style = (Style)FindResource("KeyCap"),
+                Child = new TextBlock
+                {
+                    Style = (Style)FindResource("KeyText"),
+                    Text = tokens[i]
+                }
+            });
+        }
+        if (!_capturingHotkey)
+        {
+            BtnHotkey.Content = HotkeyText;
+            BtnHotkey.Foreground = new SolidColorBrush(Color.FromRgb(0x1D, 0x4E, 0xD8));
+        }
+        CaptureHotkeyText.Text = HotkeyText;
+        CaptureHotkeyText.Visibility = HotkeyText.Length <= 14 ? Visibility.Visible : Visibility.Collapsed;
+        if (!_hotkeyOk)
+        {
+            HotkeyWarning.Text = $"{HotkeyText} 已被其他程序占用：仍可点击「立即截图」，在下方换一个快捷键，或关闭冲突程序后重启 Z截。";
+        }
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -57,6 +133,111 @@ public partial class WelcomeWindow : Window
     {
         Hide();
         _onHideToTray();
+    }
+
+    private void HotkeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_capturingHotkey)
+        {
+            CancelCapture();
+            return;
+        }
+        _capturingHotkey = true;
+        BtnHotkey.Content = "请按下新快捷键…";
+        BtnHotkey.Foreground = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
+        ShowSettingsMessage("请按下新的组合键（Ctrl / Alt / Shift / Win + 字母、数字或 F1–F12）· Esc 取消", 0);
+        Activate();
+        BtnHotkey.Focus();
+    }
+
+    private void CancelCapture()
+    {
+        if (!_capturingHotkey) return;
+        _capturingHotkey = false;
+        RenderHotkeyUi();
+        ShowSettingsMessage("已取消修改快捷键", 0);
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        if (_capturingHotkey) CancelCapture();
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_capturingHotkey) return;
+        e.Handled = true;
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (IsModifierKey(key)) return;
+        if (key == Key.Escape)
+        {
+            CancelCapture();
+            return;
+        }
+        uint mods = CurrentModifiers();
+        uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        if (mods == 0)
+        {
+            ShowSettingsMessage("快捷键至少需要 Ctrl、Alt、Shift 或 Win 中的一个修饰键", 2);
+            return;
+        }
+        if (!HotkeyUtil.IsSupportedKey(vk))
+        {
+            ShowSettingsMessage("主键仅支持字母 A–Z、数字 0–9 或 F1–F12", 2);
+            return;
+        }
+        if (mods == HotkeyUtil.ModControl && (vk == 0x43 || vk == 0x56 || vk == 0x58 || vk == 0x5A || vk == 0x41 || vk == 0x53))
+        {
+            ShowSettingsMessage("Ctrl+C / V / X / Z / A / S 是常用编辑快捷键，请换一个组合", 2);
+            return;
+        }
+        if (!_applyHotkey(mods, vk))
+        {
+            ShowSettingsMessage($"{HotkeyUtil.Format(mods, vk)} 已被其他程序占用，请换一个组合", 2);
+            return;
+        }
+        _hotkeyMods = mods;
+        _hotkeyVk = vk;
+        _capturingHotkey = false;
+        HotkeyOk = true;
+        RenderHotkeyUi();
+        ShowSettingsMessage($"快捷键已更新为 {HotkeyText}", 1);
+    }
+
+    private static bool IsModifierKey(Key key) => key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin or Key.System or Key.None;
+
+    private static uint CurrentModifiers()
+    {
+        uint mods = 0;
+        var m = Keyboard.Modifiers;
+        if ((m & ModifierKeys.Control) != 0) mods |= HotkeyUtil.ModControl;
+        if ((m & ModifierKeys.Alt) != 0) mods |= HotkeyUtil.ModAlt;
+        if ((m & ModifierKeys.Shift) != 0) mods |= HotkeyUtil.ModShift;
+        if ((m & ModifierKeys.Windows) != 0) mods |= HotkeyUtil.ModWin;
+        return mods;
+    }
+
+    private void AutoStartToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool want = AutoStartToggle.IsChecked == true;
+        string? err = _applyAutoStart(want);
+        if (err != null)
+        {
+            AutoStartToggle.IsChecked = !want;
+            ShowSettingsMessage(err, 2);
+            return;
+        }
+        ShowSettingsMessage(want ? "已开启开机自启动：登录 Windows 后将静默驻留托盘" : "已关闭开机自启动", 1);
+    }
+
+    private void ShowSettingsMessage(string text, int kind)
+    {
+        SettingsMsg.Visibility = Visibility.Visible;
+        SettingsMsg.Text = text;
+        byte r = kind == 2 ? (byte)0xDC : kind == 1 ? (byte)0x05 : (byte)0x25;
+        byte g = kind == 2 ? (byte)0x26 : kind == 1 ? (byte)0x96 : (byte)0x63;
+        byte b = kind == 2 ? (byte)0x26 : kind == 1 ? (byte)0x69 : (byte)0xEB;
+        SettingsMsg.Foreground = new SolidColorBrush(Color.FromRgb(r, g, b));
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)

@@ -23,11 +23,34 @@ public partial class App : Application
     private bool _exiting;
     private bool _trayTipShown;
     private bool _captureBusy;
+    private AppSettings _settings = new();
+    private uint _hotkeyMods = HotkeyUtil.DefaultModifiers;
+    private uint _hotkeyVk = HotkeyUtil.DefaultKey;
+    private WinForms.ToolStripMenuItem? _trayShotItem;
+
+    private string HotkeyText => HotkeyUtil.Format(_hotkeyMods, _hotkeyVk);
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         Diag.Log("app startup");
+        _settings = AppSettings.Load();
+        _hotkeyMods = _settings.HotkeyModifiers;
+        _hotkeyVk = _settings.HotkeyKey;
+        try
+        {
+            bool regAuto = AutoStartService.IsEnabled();
+            if (regAuto) AutoStartService.Set(true);
+            if (_settings.AutoStart != regAuto)
+            {
+                _settings.AutoStart = regAuto;
+                _settings.Save();
+            }
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("autostart sync failed: " + ex.Message);
+        }
         DispatcherUnhandledException += (_, args) =>
         {
             Diag.Log("dispatcher unhandled: " + args.Exception);
@@ -50,7 +73,7 @@ public partial class App : Application
         {
             var existing = FindWindow(null, HotkeyWindowTitle);
             if (existing != IntPtr.Zero) PostMessage(existing, WM_APP_SHOW, IntPtr.Zero, IntPtr.Zero);
-            else MessageBox.Show("Z截已在后台运行，按 Ctrl+1 即可截图。", "Z截", MessageBoxButton.OK, MessageBoxImage.Information);
+            else MessageBox.Show($"Z截已在后台运行，按 {HotkeyText} 即可截图。", "Z截", MessageBoxButton.OK, MessageBoxImage.Information);
             _mutex.Dispose();
             _mutex = null;
             Shutdown(0);
@@ -84,8 +107,55 @@ public partial class App : Application
         };
         _hotkeySource = new HwndSource(parameters);
         _hotkeySource.AddHook(WndProc);
-        _hotkeyOk = RegisterHotKey(_hotkeySource.Handle, HotkeyId, MOD_CONTROL | MOD_NOREPEAT, VK_1);
-        Diag.Log($"hotkey ok={_hotkeyOk} hwnd=0x{_hotkeySource.Handle.ToInt64():X}");
+        _hotkeyOk = RegisterHotKey(_hotkeySource.Handle, HotkeyId, _hotkeyMods | MOD_NOREPEAT, _hotkeyVk);
+        Diag.Log($"hotkey {HotkeyText} ok={_hotkeyOk} hwnd=0x{_hotkeySource.Handle.ToInt64():X}");
+    }
+
+    private bool TryApplyHotkey(uint modifiers, uint vk)
+    {
+        if (_hotkeySource == null) return false;
+        modifiers &= HotkeyUtil.ModifierMask;
+        if (modifiers == _hotkeyMods && vk == _hotkeyVk && _hotkeyOk) return true;
+        UnregisterHotKey(_hotkeySource.Handle, HotkeyId);
+        bool ok = RegisterHotKey(_hotkeySource.Handle, HotkeyId, modifiers | MOD_NOREPEAT, vk);
+        if (!ok)
+        {
+            _hotkeyOk = RegisterHotKey(_hotkeySource.Handle, HotkeyId, _hotkeyMods | MOD_NOREPEAT, _hotkeyVk);
+            Diag.Log($"hotkey change failed {HotkeyUtil.Format(modifiers, vk)} restore={_hotkeyOk}");
+            return false;
+        }
+        _hotkeyMods = modifiers;
+        _hotkeyVk = vk;
+        _hotkeyOk = true;
+        _settings.HotkeyModifiers = modifiers;
+        _settings.HotkeyKey = vk;
+        _settings.Save();
+        UpdateHotkeyUi();
+        Diag.Log("hotkey changed " + HotkeyText);
+        return true;
+    }
+
+    private string? SetAutoStart(bool enabled)
+    {
+        try
+        {
+            AutoStartService.Set(enabled);
+            _settings.AutoStart = enabled;
+            _settings.Save();
+            Diag.Log("autostart " + enabled);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("autostart failed: " + ex.Message);
+            return "设置失败：" + ex.Message;
+        }
+    }
+
+    private void UpdateHotkeyUi()
+    {
+        if (_trayShotItem != null) _trayShotItem.ShortcutKeyDisplayString = HotkeyText;
+        if (_tray != null) _tray.Text = "Z截 · " + HotkeyText + " 截图";
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -115,14 +185,14 @@ public partial class App : Application
             ShowImageMargin = false,
             Font = new Drawing.Font("Microsoft YaHei UI", 9.5f)
         };
-        var shot = new WinForms.ToolStripMenuItem("截图") { ShortcutKeyDisplayString = "Ctrl+1" };
-        shot.Font = new Drawing.Font(shot.Font, Drawing.FontStyle.Bold);
-        shot.Click += (_, _) => Dispatcher.BeginInvoke(new Action(StartCapture), DispatcherPriority.Normal);
+        _trayShotItem = new WinForms.ToolStripMenuItem("截图") { ShortcutKeyDisplayString = HotkeyText };
+        _trayShotItem.Font = new Drawing.Font(_trayShotItem.Font, Drawing.FontStyle.Bold);
+        _trayShotItem.Click += (_, _) => Dispatcher.BeginInvoke(new Action(StartCapture), DispatcherPriority.Normal);
         var show = new WinForms.ToolStripMenuItem("显示主界面");
         show.Click += (_, _) => Dispatcher.BeginInvoke(new Action(ShowWelcome), DispatcherPriority.Normal);
         var exit = new WinForms.ToolStripMenuItem("退出 Z截");
         exit.Click += (_, _) => Dispatcher.BeginInvoke(new Action(ExitApp), DispatcherPriority.Normal);
-        _trayMenu.Items.Add(shot);
+        _trayMenu.Items.Add(_trayShotItem);
         _trayMenu.Items.Add(show);
         _trayMenu.Items.Add(new WinForms.ToolStripSeparator());
         _trayMenu.Items.Add(exit);
@@ -139,7 +209,7 @@ public partial class App : Application
         _tray = new WinForms.NotifyIcon
         {
             Icon = icon ?? Drawing.SystemIcons.Application,
-            Text = "Z截 · Ctrl+1 截图",
+            Text = "Z截 · " + HotkeyText + " 截图",
             ContextMenuStrip = _trayMenu,
             Visible = true
         };
@@ -151,9 +221,9 @@ public partial class App : Application
         if (_exiting || _overlay != null) return;
         if (_welcome == null)
         {
-            _welcome = new WelcomeWindow(StartCapture, OnWelcomeHiddenToTray);
+            _welcome = new WelcomeWindow(StartCapture, OnWelcomeHiddenToTray, TryApplyHotkey, SetAutoStart);
         }
-        _welcome.HotkeyOk = _hotkeyOk;
+        _welcome.SyncSettings(_hotkeyMods, _hotkeyVk, AutoStartService.IsEnabled(), _hotkeyOk);
         if (_welcome.WindowState == WindowState.Minimized) _welcome.WindowState = WindowState.Normal;
         if (!_welcome.IsVisible) _welcome.Show();
         _welcome.Activate();
@@ -166,7 +236,7 @@ public partial class App : Application
     {
         if (_trayTipShown) return;
         _trayTipShown = true;
-        ShowBalloon("Z截已在后台待命", "按 Ctrl+1 随时截图，按 G 取消智能锁定。");
+        ShowBalloon("Z截已在后台待命", $"按 {HotkeyText} 随时截图，按 G 取消智能锁定。");
     }
 
     private void StartCapture()

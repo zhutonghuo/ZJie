@@ -7,6 +7,7 @@
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-a78bfa"></a>
     <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4">
     <img alt=".NET" src="https://img.shields.io/badge/.NET-10%20WPF-512bd4">
+    <img alt="Version" src="https://img.shields.io/badge/version-v1.1.0-2563eb">
   </p>
   <p>
     <b>官网与下载：<a href="https://zhutonghuo.xyz/zj/">https://zhutonghuo.xyz/zj/</a></b>
@@ -15,29 +16,32 @@
 
 ---
 
-Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Electron）。按 `Ctrl+1` 秒呼出截图面板，智能算法自动锁定光标所在的窗口或上官控件；按 `G` 取消锁定后自由框选；识别文字后不弹窗，直接在图片里拖选复制；还能用文字、箭头、画笔、荧光笔随手批注。
+Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Electron）。按 `Ctrl+1` 秒呼出截图面板，智能算法自动锁定光标所在的窗口或控件；按 `G` 取消锁定后自由框选，松手才弹出工具栏；识别文字后不弹窗，直接在图片里拖选复制；还能用文字、箭头、画笔、荧光笔随手批注。呼出快捷键可在欢迎页自定义，也能开关开机自启动。
 
 ## 功能特性
 
-- **Ctrl+1 全局呼出**：截屏并冻结画面，全屏遮罩立即弹出，光标所在区域高亮。
+- **全局呼出（默认 `Ctrl+1`）**：截屏并冻结画面，全屏遮罩立即弹出，光标所在区域高亮。快捷键可在欢迎页录制修改，立即生效并持久化。
 - **智能区域锁定**：先由 `WindowFromPoint` 锁定光标所在顶层窗口，再用 UI Automation 逐层匹配光标下的按钮、输入框、列表项、卡片等控件，自动细化选区。找不到控件时退回窗口范围。
-- **G 取消锁定**：呼出面板后按 `G` 立刻解除智能锁定，改为自由拉动框选；也可以拖动选区移动、拖八向手柄缩放、方向键微调。
-- **图内选字（OCR）**：点击工具栏「识别文字」，在原图上叠加可选择文字框——不弹新窗口。拖选一段文字松手即复制，单击取词，双击复制整行。
-- **批注**：矩形、椭圆、箭头、自由画笔、荧光笔、文字批注；7 种颜色、3 档粗细、撤销 / 重做。
+- **G 取消锁定，自由框选**：呼出面板后按 `G` 立刻解除智能锁定，改为自由拉动框选；拖动过程中只显示尺寸气泡，**松开鼠标后才弹出工具菜单**。之后可拖动选区移动、拖八向手柄缩放、方向键逐像素微调。
+- **图内选字（OCR）**：点击工具栏「识别文字」，在原图上叠加可选择文字框——不弹新窗口。拖选一段文字松手即复制，单击取词，双击复制整行。识别使用 Windows 自带离线 OCR，图片不出本机。
+- **批注**：矩形、椭圆、箭头、自由画笔、荧光笔、文字批注；7 种颜色、3 档粗细、撤销 / 重做。文字批注支持中文输入法，其余状态自动屏蔽输入法，单键快捷键不被输入法拦截。
 - **一键带走**：`Enter` 或 `Ctrl+C` 复制带批注的成图到剪贴板，`Ctrl+S` 保存 PNG。
-- **托盘常驻**：关闭窗口不退出，右键托盘图标可再次截图或退出。
+- **托盘常驻**：关闭窗口不退出，右键托盘图标可再次打开欢迎页、再次截图或退出。
+- **自定义快捷键**：欢迎页点击快捷键按钮后直接按下新组合键即可录制；支持 `Ctrl / Alt / Shift / Win` 搭配字母 A–Z、数字 0–9 或 F1–F12。被其他程序占用时会提示并保留原热键，配置保存在 `%APPDATA%\ZJie\settings.json`。
+- **开机自启动开关**：欢迎页一键开关；开启后写入当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ZJie` 值（`"ZJie.exe" --silent`），登录后静默驻留托盘、不弹欢迎页，无需管理员权限。
 
 ## 快捷键
 
 | 按键 | 作用 |
 | --- | --- |
-| `Ctrl+1` | 全局呼出截图面板 |
+| `Ctrl+1` | 全局呼出截图面板（默认值，可在欢迎页自定义） |
 | `G` | 取消智能锁定，进入自由框选 |
-| 鼠标拖动 | 框选区域 / 拖动选区 / 拖手柄缩放 |
-| 方向键 | 微调选区位置 |
+| 鼠标拖动 | 框选区域 / 拖动选区 / 拖手柄缩放（自由框选松手后才出工具栏） |
+| 方向键 | 微调选区位置（`Shift` + 方向键 10 像素） |
 | `Enter` / `Ctrl+C` | 复制截图（含批注）到剪贴板 |
 | `Ctrl+S` | 保存为 PNG |
 | `Esc` | 取消当前工具；无进行中操作时退出截图 |
+| `V` `R` `O` `A` `P` `M` `T` `F` | 选择工具 / 矩形 / 椭圆 / 箭头 / 画笔 / 荧光笔 / 文字 / 识别文字 |
 
 在 OCR 模式下：拖选文字松手复制；单击选中一个词；双击复制整行。
 
@@ -52,7 +56,7 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 - 官方网站：**<https://zhutonghuo.xyz/zj/>**
 - GitHub Releases：<https://github.com/zhutonghuo/ZJie/releases>
 
-发布包为单文件 `ZJie.exe`（约 25.8 MB），另有 zip 压缩包（约 6.5 MB），解压后双击即用。
+最新 v1.1.0 发布包为单文件 `ZJie.exe`（约 25.8 MB），另有 zip 压缩包（约 6.5 MB），解压后双击即用。旧版 v1.0.0 仍保留在 Releases。
 
 ## 从源码构建
 
@@ -64,13 +68,14 @@ dotnet publish ZJie.csproj -c Release -p:Platform=x64 -r win-x64 `
   -p:DebugType=none -p:DebugSymbols=false -o publish
 ```
 
-调试时设置环境变量 `ZJIE_DEBUG=1`，日志会输出到 `%TEMP%\ZJie_debug.log`。
+调试时设置环境变量 `ZJIE_DEBUG=1`，日志会输出到 `%TEMP%\ZJie_debug.log`。配置文件位于 `%APPDATA%\ZJie\settings.json`。
 
 ## 技术栈
 
 - C# / WPF（.NET 10，`net10.0-windows10.0.19041.0`）
 - GDI `BitBlt` 虚拟屏幕截图、深色遮罩高亮
-- Win32 全局热键 `RegisterHotKey` + 托盘图标
+- Win32 全局热键 `RegisterHotKey` + 托盘图标，支持运行时换绑
+- `System.Text.Json` 持久化设置；`HKCU\...\Run` 开机自启
 - UI Automation（`System.Windows.Automation`）识别光标下的窗口与控件
 - `Windows.Media.Ocr` 离线文字识别，识别结果叠加为可选择的文字框
 - 自绘的批注渲染器（`DrawingVisual` / `WriteableBitmap`）
@@ -78,12 +83,15 @@ dotnet publish ZJie.csproj -c Release -p:Platform=x64 -r win-x64 `
 ## 目录结构
 
 ```
-App.xaml(.cs)            应用入口、托盘、全局热键
-WelcomeWindow.xaml(.cs)  欢迎页
+App.xaml(.cs)            应用入口、托盘、全局热键、设置与自启协调
+WelcomeWindow.xaml(.cs)  欢迎页、快捷键录制、开机自启开关
 OverlayWindow.xaml(.cs)  截图遮罩与全部交互
 Controls/DrawingSurface  自绘绘制表面
 Rendering/               批注渲染器
 Services/                GDI 截图、OCR、智能区域检测、剪贴板、Win32 封装
+  AppSettings.cs         设置读写（%APPDATA%\ZJie\settings.json）
+  AutoStartService.cs    开机自启动注册表项管理
+  HotkeyUtil.cs          热键格式与合法性校验
 Models/                  选区、批注、OCR 数据模型
 Assets/ZJie.ico          应用图标
 ```

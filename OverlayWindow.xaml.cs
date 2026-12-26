@@ -88,6 +88,7 @@ public partial class OverlayWindow : Window
     public OverlayWindow(BitmapSource snapshot, int virtualLeft, int virtualTop, POINT cursor, Rect fastScreenRect)
     {
         InitializeComponent();
+        InputMethod.SetIsInputMethodEnabled(Surface, false);
         _snapshot = snapshot;
         _vx = virtualLeft;
         _vy = virtualTop;
@@ -160,11 +161,12 @@ public partial class OverlayWindow : Window
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_textEditing) return;
+        Key key = e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
-        if (e.Key == Key.Escape)
+        if (key == Key.Escape)
         {
             if (_drag == DragMode.Drawing)
             {
@@ -188,7 +190,7 @@ public partial class OverlayWindow : Window
 
         if (ctrl)
         {
-            if (e.Key == Key.C)
+            if (key == Key.C)
             {
                 if (_ocrMode || _ocrBusy)
                 {
@@ -201,19 +203,19 @@ public partial class OverlayWindow : Window
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.S)
+            if (key == Key.S)
             {
                 SaveImage();
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.Z)
+            if (key == Key.Z)
             {
                 Undo();
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.A && _ocrMode && !_ocrBusy)
+            if (key == Key.A && _ocrMode && !_ocrBusy)
             {
                 SelectAllOcr();
                 e.Handled = true;
@@ -224,14 +226,14 @@ public partial class OverlayWindow : Window
 
         if (alt) return;
 
-        if (e.Key == Key.G)
+        if (key == Key.G)
         {
             UnlockToManual();
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.Enter)
+        if (key == Key.Enter)
         {
             if (_ocrMode || _ocrBusy)
             {
@@ -245,17 +247,17 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        if (_hasSelection && _tool == ToolKind.Select && !_ocrMode && e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        if (_hasSelection && _tool == ToolKind.Select && !_ocrMode && key is Key.Left or Key.Right or Key.Up or Key.Down)
         {
             int step = shift ? 10 : 1;
-            double dx = e.Key == Key.Left ? -step : e.Key == Key.Right ? step : 0;
-            double dy = e.Key == Key.Up ? -step : e.Key == Key.Down ? step : 0;
+            double dx = key == Key.Left ? -step : key == Key.Right ? step : 0;
+            double dy = key == Key.Up ? -step : key == Key.Down ? step : 0;
             NudgeSelection(dx, dy);
             e.Handled = true;
             return;
         }
 
-        switch (e.Key)
+        switch (key)
         {
             case Key.V:
                 SetTool(ToolKind.Select);
@@ -1312,15 +1314,20 @@ public partial class OverlayWindow : Window
         }
 
         HintBar.Visibility = Visibility.Collapsed;
-        ToolbarHost.Visibility = Visibility.Visible;
+        bool creating = _drag == DragMode.Creating;
+        ToolbarHost.Visibility = creating ? Visibility.Collapsed : Visibility.Visible;
         SizeBadge.Visibility = Visibility.Visible;
         int w = (int)Math.Round(_sel.Width);
         int h = (int)Math.Round(_sel.Height);
-        bool showSmart = _autoLocked && _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _anns.Count == 0 && !_textEditing;
+        bool showSmart = !creating && _autoLocked && _tool == ToolKind.Select && !_ocrMode && !_ocrBusy && _anns.Count == 0 && !_textEditing;
         BadgeText.Text = showSmart ? $"{w} × {h}   ·   智能锁定 / G 自由框选" : $"{w} × {h}";
         BadgeLock.Visibility = showSmart ? Visibility.Visible : Visibility.Collapsed;
 
-        if (_ocrMode || _ocrBusy)
+        if (creating)
+        {
+            ModeHint.Visibility = Visibility.Collapsed;
+        }
+        else if (_ocrMode || _ocrBusy)
         {
             ModeHint.Visibility = Visibility.Visible;
             if (_ocrBusy) ModeHintText.Text = "正在识别文字，请稍候…";
