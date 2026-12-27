@@ -11,9 +11,9 @@
     <ApplicationIcon>Assets\ZJie.ico</ApplicationIcon>
     <AssemblyName>Z截</AssemblyName>
     <RootNamespace>ZJie</RootNamespace>
-    <Version>1.4.0</Version>
-    <FileVersion>1.4.0.0</FileVersion>
-    <AssemblyVersion>1.4.0.0</AssemblyVersion>
+    <Version>1.5.0</Version>
+    <FileVersion>1.5.0.0</FileVersion>
+    <AssemblyVersion>1.5.0.0</AssemblyVersion>
     <Product>Z截</Product>
     <AssemblyTitle>Z截</AssemblyTitle>
     <Company>烛童火</Company>
@@ -28,5 +28,11 @@
     <Using Remove="System.Drawing" />
     <Using Remove="System.Windows.Forms" />
     <Resource Include="Assets\ZJie.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Interop.UIAutomationClient">
+      <HintPath>lib\Interop.UIAutomationClient.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
 </Project>
