@@ -273,6 +273,7 @@ public partial class OverlayWindow : Window
         }
         if (!CanSmartProbe()) return;
         var q = SmartRegionDetector.Query(smart, pt, _vx, _vy, (int)_pxW, (int)_pxH);
+        if (Diag.Enabled) Diag.Log($"probe class={smart.ClassName} hwnd=0x{smart.RootHwnd.ToInt64():X} shell={smart.IsShell} wr={(int)smart.WindowRect.X},{(int)smart.WindowRect.Y} {(int)smart.WindowRect.Width}x{(int)smart.WindowRect.Height} ready={q.Ready} hit={(q.Hit != null ? q.Hit.TypeName : "null")} rect={(int)q.Rect.X},{(int)q.Rect.Y} {(int)q.Rect.Width}x{(int)q.Rect.Height}");
         if (q.Ready)
         {
             ApplySmartCandidate(q.Rect);
