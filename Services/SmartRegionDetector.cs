@@ -53,8 +53,7 @@ public static class SmartRegionDetector
     private static readonly HashSet<string> ShellClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", "tooltips_class32",
-        "SysShadow", "ForegroundStaging", "MultitaskingViewFrame", "Windows.UI.Core.CoreWindow",
-        "XamlExplorerHostIslandWindow", "TopLevelWindowForOverflowXamlIsland"
+        "SysShadow", "ForegroundStaging", "MultitaskingViewFrame"
     };
 
     private static readonly object _lock = new();
