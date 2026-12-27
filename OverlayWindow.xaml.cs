@@ -1988,6 +1988,7 @@ public partial class OverlayWindow : Window
             var bmp = ExportBitmap();
             ClipboardService.SetImageWithRetry(bmp);
             CloseOverlay();
+            if (Application.Current is App app) app.ShowBalloon("已复制选区图片", "图片已复制到剪贴板，可直接粘贴");
         }
         catch (Exception ex)
         {
