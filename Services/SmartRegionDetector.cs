@@ -133,12 +133,6 @@ public static class SmartRegionDetector
             if (p == 0 || p == selfPid) return true;
             int ex = (int)(long)GetWindowLongPtr(h, GWL_EXSTYLE);
             if ((ex & WS_EX_TRANSPARENT) != 0) return true;
-            if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0)
-            {
-                string clsTool = GetClass(h);
-                if (!string.Equals(clsTool, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(clsTool, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase)) return true;
-            }
             if (IsCloaked(h)) return true;
             if (!GetWindowRect(h, out RECT wr)) return true;
             if (cursor.X < wr.Left || cursor.X >= wr.Right || cursor.Y < wr.Top || cursor.Y >= wr.Bottom) return true;
@@ -317,7 +311,7 @@ public static class SmartRegionDetector
             if (e.Atomic)
             {
                 double minSideDip = Math.Min(r.Width, r.Height) / dpi;
-                if (minSideDip >= 18 && r.Width >= 24 && r.Height >= 18 && ratio >= 0.00012 && ratio <= 0.60 && area < bestAtomicArea)
+                if (minSideDip >= 9 && r.Width >= 16 && r.Height >= 16 && ratio >= 0.00002 && ratio <= 0.75 && area < bestAtomicArea)
                 {
                     bestAtomic = e;
                     bestAtomicArea = area;
@@ -327,7 +321,7 @@ public static class SmartRegionDetector
             {
                 double wDip = r.Width / dpi;
                 double hDip = r.Height / dpi;
-                if (ratio >= 0.008 && ratio <= 0.50 && wDip >= 90 && hDip >= 44 && area < bestContainerArea)
+                if (ratio >= 0.001 && ratio <= 0.60 && wDip >= 48 && hDip >= 24 && area < bestContainerArea)
                 {
                     bestContainer = e;
                     bestContainerArea = area;
