@@ -7,7 +7,7 @@
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-a78bfa"></a>
     <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4">
     <img alt=".NET" src="https://img.shields.io/badge/.NET-10%20WPF-512bd4">
-    <img alt="Version" src="https://img.shields.io/badge/version-v1.4.0-2563eb">
+    <img alt="Version" src="https://img.shields.io/badge/version-v1.5.0-2563eb">
   </p>
   <p>
     <b>官网与下载：<a href="https://zhutonghuo.xyz/zj/">https://zhutonghuo.xyz/zj/</a></b>
@@ -21,8 +21,8 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 ## 功能特性
 
 - **全局呼出（默认 `Ctrl+1`）**：截屏并冻结画面，全屏遮罩立即弹出，光标所在区域高亮。快捷键可在欢迎页录制修改，立即生效并持久化。
-- **悬停预览 · 左键确认**：呼出后光标悬停，蓝色虚线候选框（淡蓝底、无手柄）实时跟随，角标显示 `候选选区 · 左键确认 / G 自由框选`。能识别到按钮、列表项、链接等控件时贴合控件，否则退回鼠标所在的窗口；候选区域切换时带 170ms 缓动过渡动画。移动即换候选，候选阶段只显示虚线框与尺寸角标，**不显示工具栏**。**左键在候选框内点一下才正式确认**：虚线变实线蓝框、出现 8 个手柄、弹出工具栏并提示已确认，之后不再跟随悬停，可拖动、缩放、批注或 OCR。
-- **候选探测**：由于全屏遮罩会挡住 `WindowFromPoint`，改用 `EnumWindows` 按 Z 序找光标下窗口（跳过自身、透明、工具窗、最小化与 cloaked 窗口，桌面/任务栏等 shell 类回落为工作区）。随后在后台按窗口构建整棵 UI Automation 控件地图（`ControlView`，无子节点回退 `RawView`，兼容 UWP `CoreWindow` 等可见子窗口），缓存 16 个窗口、4 秒刷新；构建过程边扫描边发布部分结果并每 130ms 轮询刷新，扫描完成后自动切到更精确的控件。鼠标移动时只做内存命中测试：优先取光标下面积最小的可交互控件（按钮 / 列表项 / 链接 / 菜单项 / 标签页等），其次取最小容器，都没有才退回整窗；候选变化用 170ms ease-out 动画平滑过渡。
+- **悬停预览 · 左键确认**：呼出后光标悬停，蓝色虚线候选框（淡蓝底、无手柄）实时跟随，角标显示 `候选选区 · 左键确认 / G 自由框选`。能识别到按钮、列表项、链接等控件时贴合控件，否则退回鼠标所在的窗口；<b>Electron / Chromium 应用（如 WorkBuddy、浏览器页面）的按钮也能识别</b>，读不到无障碍树的软件自然退回整窗、不强行破解。候选区域切换时带 170ms 缓动过渡动画。移动即换候选，候选阶段只显示虚线框与尺寸角标，**不显示工具栏**。**左键在候选框内点一下才正式确认**：虚线变实线蓝框、出现 8 个手柄、弹出工具栏并提示已确认，之后不再跟随悬停，可拖动、缩放、批注或 OCR。
+- **候选探测**：由于全屏遮罩会挡住 `WindowFromPoint`，改用 `EnumWindows` 按 Z 序找光标下窗口（跳过自身、透明、工具窗、最小化与 cloaked 窗口，桌面/任务栏等 shell 类回落为工作区）。随后在后台用 **COM `IUIAutomation.FindAllBuildCache`** 一次性批量读取整窗控件树（比逐节点属性查询快很多，兼容 Electron / Chromium、UWP、资源管理器），缓存 16 个窗口并按需刷新（完整窗口 5 秒，稀疏结果 1 秒）。打开遮罩前预先发起构建，遮罩使用 WPF 分层窗口，**避免 Electron / XAML 因遮挡而折叠无障碍树**；遮挡导致的极稀疏结果不会覆盖已有好地图。鼠标移动时只做内存命中测试：优先取光标下面积最小的可交互控件（按钮 / 列表项 / 链接 / 菜单项 / 标签页等），其次取最小容器，空白处 260ms 后才退回整窗；候选变化用 170ms ease-out 动画平滑过渡。
 - **G 取消锁定，自由框选**：候选态或已确认后按 `G` 立刻解除锁定，改为自由拉动框选；拖动过程中只显示尺寸气泡，**松开鼠标后才弹出工具菜单**。之后可拖动选区移动、拖八向手柄缩放、方向键逐像素微调。
 - **图内选字（OCR）**：点击工具栏「识别文字」，在原图上叠加按句合并的文字框——不弹新窗口。按住拖选文字、松开后仅选中高亮，**不会自动复制**；之后按 `Ctrl+C`（或选区上右键 → 复制）才会写入剪贴板。单击选中一段，双击选中整行；不同段也能一次拖选、按顺序拼接复制；识别按钮上方悬浮「段间换行」胶囊，勾选后跨段复制自动换行。鼠标只在文字上变成文本光标，工具栏或无字区域保持箭头。识别使用 Windows 自带离线 OCR，图片不出本机。
 - **批注**：矩形、椭圆、箭头、自由画笔、荧光笔、文字批注；7 种颜色、3 档粗细、撤销 / 重做。文字批注支持中文输入法，其余状态自动屏蔽输入法，单键快捷键不被输入法拦截。
@@ -60,7 +60,7 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 - 官方网站：**<https://zhutonghuo.xyz/zj/>**
 - GitHub Releases：<https://github.com/zhutonghuo/ZJie/releases>
 
-最新 v1.4.0 发布包为单文件 `ZJie.exe`（约 25.8 MB），另有 zip 压缩包（约 6.5 MB），解压后双击即用。旧版 v1.3.0、v1.2.1、v1.2.0、v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
+最新 v1.5.0 发布包为单文件 `ZJie.exe`（约 25.9 MB），另有 zip 压缩包（约 6.6 MB），解压后双击即用。旧版 v1.4.0、v1.3.0、v1.2.1、v1.2.0、v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
 
 ## 从源码构建
 
@@ -80,7 +80,7 @@ dotnet publish ZJie.csproj -c Release -p:Platform=x64 -r win-x64 `
 - GDI `BitBlt` 虚拟屏幕截图、深色遮罩高亮
 - Win32 全局热键 `RegisterHotKey` + 托盘图标，支持运行时换绑
 - `System.Text.Json` 持久化设置；`HKCU\...\Run` 开机自启
-- Win32 `EnumWindows` Z 序枚举 + UI Automation（`System.Windows.Automation`，ControlView/RawView）识别光标下的窗口与控件
+- Win32 `EnumWindows` Z 序枚举 + COM `IUIAutomation.FindAllBuildCache` 批量读取控件树（Interop.UIAutomationClient）识别光标下的窗口与控件；分层遮罩窗口避免 Electron / XAML 遮挡降级
 - `Windows.Media.Ocr` 离线文字识别，识别结果叠加为可选择的文字框
 - 自绘的批注渲染器（`DrawingVisual` / `WriteableBitmap`）
 
