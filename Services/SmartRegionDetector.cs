@@ -136,6 +136,7 @@ public static class SmartRegionDetector
             if (!GetWindowRect(h, out RECT wr)) return true;
             if (cursor.X < wr.Left || cursor.X >= wr.Right || cursor.Y < wr.Top || cursor.Y >= wr.Bottom) return true;
             string cls = GetClass(h);
+            if (Diag.Enabled) Diag.Log($"enum hit h=0x{h.ToInt64():X} cls={cls} ex=0x{ex:X} pid={p} rect={wr.Left},{wr.Top} {wr.Right-wr.Left}x{wr.Bottom-wr.Top}");
             if (ShellClasses.Contains(cls))
             {
                 found = h;
