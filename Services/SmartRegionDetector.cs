@@ -52,7 +52,7 @@ public static class SmartRegionDetector
 
     private static readonly HashSet<string> ShellClasses = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "tooltips_class32",
+        "Progman", "WorkerW", "tooltips_class32",
         "SysShadow", "ForegroundStaging", "MultitaskingViewFrame", "Windows.UI.Core.CoreWindow",
         "XamlExplorerHostIslandWindow", "TopLevelWindowForOverflowXamlIsland"
     };
@@ -133,7 +133,12 @@ public static class SmartRegionDetector
             if (p == 0 || p == selfPid) return true;
             int ex = (int)(long)GetWindowLongPtr(h, GWL_EXSTYLE);
             if ((ex & WS_EX_TRANSPARENT) != 0) return true;
-            if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0) return true;
+            if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0)
+            {
+                string clsTool = GetClass(h);
+                if (!string.Equals(clsTool, "Shell_TrayWnd", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(clsTool, "Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase)) return true;
+            }
             if (IsCloaked(h)) return true;
             if (!GetWindowRect(h, out RECT wr)) return true;
             if (cursor.X < wr.Left || cursor.X >= wr.Right || cursor.Y < wr.Top || cursor.Y >= wr.Bottom) return true;
@@ -372,8 +377,40 @@ public static class SmartRegionDetector
 
         var sw = Stopwatch.StartNew();
         var uia = new UIA.CUIAutomation();
+        var roots = new List<UIA.IUIAutomationElement>();
         var root = uia.ElementFromHandle(smart.RootHwnd);
-        if (root == null)
+        if (root != null) roots.Add(root);
+        var childHwnds = new List<(IntPtr Hwnd, long Area)>();
+        try
+        {
+            EnumChildWindows(smart.RootHwnd, (h, _) =>
+            {
+                if (!IsWindowVisible(h)) return true;
+                if (!GetWindowRect(h, out RECT cr)) return true;
+                long w = cr.Right - cr.Left;
+                long hh = cr.Bottom - cr.Top;
+                if (w < 16 || hh < 16) return true;
+                if (cr.Right <= windowRect.Left || cr.Left >= windowRect.Right || cr.Bottom <= windowRect.Top || cr.Top >= windowRect.Bottom) return true;
+                childHwnds.Add((h, w * hh));
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+        foreach (var ch in childHwnds.OrderByDescending(c => c.Area).Take(5))
+        {
+            try
+            {
+                var el = uia.ElementFromHandle(ch.Hwnd);
+                if (el != null) roots.Add(el);
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("uia child fromhandle error: " + ex.Message);
+            }
+        }
+        if (roots.Count == 0)
         {
             map.Completed = true;
             return map;
@@ -388,61 +425,60 @@ public static class SmartRegionDetector
         for (int i = 0; i < ScopeTypeIds.Length; i++)
             conds[i] = uia.CreatePropertyCondition(30003, ScopeTypeIds[i]);
         var condition = uia.CreateOrConditionFromArray(conds);
-        UIA.IUIAutomationElementArray? all = null;
-        try
-        {
-            all = root.FindAllBuildCache(UIA.TreeScope.TreeScope_Subtree, condition, cache);
-        }
-        catch (Exception ex)
-        {
-            Diag.Log("uia FindAllBuildCache error: " + ex.Message);
-            map.Completed = true;
-            return map;
-        }
-        if (all == null)
-        {
-            map.Completed = true;
-            return map;
-        }
-        int total = all.Length;
+        int total = 0;
         int added = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < total; i++)
+        foreach (var start in roots)
         {
+            UIA.IUIAutomationElementArray? all = null;
             try
             {
-                var el = all.GetElement(i);
-                if (el == null) continue;
-                int typeId = el.CachedControlType;
-                bool isOff = false;
-                try { isOff = el.CachedIsOffscreen != 0; } catch { }
-                if (isOff) continue;
-                UIA.tagRECT br = el.CachedBoundingRectangle;
-                int w = br.right - br.left;
-                int h = br.bottom - br.top;
-                if (w < 2 || h < 2) continue;
-                var r = new Rect(br.left, br.top, w, h);
-                r.Intersect(windowRect);
-                r.Intersect(virtualRect);
-                if (r.Width < 2 || r.Height < 2) continue;
-                bool atomic = IsAtomic(typeId);
-                bool container = !atomic && IsContainer(typeId);
-                if (!atomic && !container) continue;
-                string key = typeId + ":" + (int)Math.Round(r.X) + "," + (int)Math.Round(r.Y) + "," + (int)Math.Round(r.Width) + "," + (int)Math.Round(r.Height);
-                if (!seen.Add(key)) continue;
-                added++;
-                map.Elements.Add(new MapElement
-                {
-                    Rect = r,
-                    TypeId = typeId,
-                    TypeName = TypeName(typeId),
-                    Name = el.CachedName ?? "",
-                    Atomic = atomic
-                });
+                all = start.FindAllBuildCache(UIA.TreeScope.TreeScope_Subtree, condition, cache);
             }
             catch (Exception ex)
             {
-                if (Diag.Enabled && added < 3) Diag.Log("uia element read error: " + ex.Message);
+                Diag.Log("uia FindAllBuildCache error: " + ex.Message);
+                continue;
+            }
+            if (all == null) continue;
+            total += all.Length;
+            for (int i = 0; i < all.Length; i++)
+            {
+                try
+                {
+                    var el = all.GetElement(i);
+                    if (el == null) continue;
+                    int typeId = el.CachedControlType;
+                    bool isOff = false;
+                    try { isOff = el.CachedIsOffscreen != 0; } catch { }
+                    if (isOff) continue;
+                    UIA.tagRECT br = el.CachedBoundingRectangle;
+                    int w = br.right - br.left;
+                    int h = br.bottom - br.top;
+                    if (w < 2 || h < 2) continue;
+                    var r = new Rect(br.left, br.top, w, h);
+                    r.Intersect(windowRect);
+                    r.Intersect(virtualRect);
+                    if (r.Width < 2 || r.Height < 2) continue;
+                    bool atomic = IsAtomic(typeId);
+                    bool container = !atomic && IsContainer(typeId);
+                    if (!atomic && !container) continue;
+                    string key = typeId + ":" + (int)Math.Round(r.X) + "," + (int)Math.Round(r.Y) + "," + (int)Math.Round(r.Width) + "," + (int)Math.Round(r.Height);
+                    if (!seen.Add(key)) continue;
+                    added++;
+                    map.Elements.Add(new MapElement
+                    {
+                        Rect = r,
+                        TypeId = typeId,
+                        TypeName = TypeName(typeId),
+                        Name = el.CachedName ?? "",
+                        Atomic = atomic
+                    });
+                }
+                catch (Exception ex)
+                {
+                    if (Diag.Enabled && added < 3) Diag.Log("uia element read error: " + ex.Message);
+                }
             }
         }
         map.Completed = true;
