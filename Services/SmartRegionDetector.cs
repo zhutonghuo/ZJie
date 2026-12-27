@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
-using System.Windows.Automation;
 using static ZJie.Services.NativeMethods;
+using UIA = UIAutomationClient;
 
 namespace ZJie.Services;
 
@@ -62,11 +62,14 @@ public static class SmartRegionDetector
     private static readonly Dictionary<IntPtr, Task> _builds = new();
     private static Task _chain = Task.CompletedTask;
 
-    private const int MaxNodes = 3600;
-    private const int MaxDepth = 24;
-    private const int BudgetMs = 1200;
-    private const int FreshMs = 4000;
-    private const int PartialFreshMs = 2500;
+    private const int BudgetMs = 2000;
+    private const int FreshMs = 5000;
+
+    private static readonly int[] ScopeTypeIds =
+    {
+        50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 50016, 50019, 50024, 50029, 50031, 50035,
+        50008, 50009, 50018, 50021, 50023, 50025, 50026, 50028, 50030, 50033, 50034, 50036
+    };
 
     public static SmartSnapshot GetFastSnapshot(POINT cursor, int vx, int vy, int vw, int vh)
     {
@@ -201,8 +204,7 @@ public static class SmartRegionDetector
             if (_builds.ContainsKey(smart.RootHwnd)) return false;
             if (!_maps.TryGetValue(smart.RootHwnd, out var map)) return false;
             if (!MapMatches(map, smart)) return false;
-            long ttl = map.Completed ? FreshMs : PartialFreshMs;
-            return Environment.TickCount64 - map.Stamp > ttl;
+            return Environment.TickCount64 - map.Stamp > MapTtl(map);
         }
     }
 
@@ -221,8 +223,7 @@ public static class SmartRegionDetector
         {
             if (_maps.TryGetValue(smart.RootHwnd, out var existing) && MapMatches(existing, smart))
             {
-                long ttl = existing.Completed ? FreshMs : PartialFreshMs;
-                if (existing.Completed && Environment.TickCount64 - existing.Stamp <= ttl) return Task.CompletedTask;
+                if (Environment.TickCount64 - existing.Stamp <= MapTtl(existing)) return Task.CompletedTask;
             }
             if (_builds.TryGetValue(smart.RootHwnd, out var running)) return running;
             IntPtr hwnd = smart.RootHwnd;
@@ -232,25 +233,32 @@ public static class SmartRegionDetector
             {
                 try
                 {
-                    var map = BuildMap(smart, vx, vy, vw, vh, partial =>
+                    var map = BuildMap(smart, vx, vy, vw, vh) ?? new ControlMap
                     {
-                        lock (_lock)
+                        RootHwnd = hwnd,
+                        WindowRect = smart.WindowRect,
+                        DpiScale = smart.DpiScale,
+                        Stamp = Environment.TickCount64,
+                        Completed = true,
+                        Count = 0
+                    };
+                    lock (_lock)
+                    {
+                        if (_maps.TryGetValue(hwnd, out var prev) && prev.Elements.Count >= 12 && map.Elements.Count < prev.Elements.Count / 4)
                         {
-                            _maps[hwnd] = partial;
+                            prev.Stamp = Environment.TickCount64;
+                            Diag.Log($"smart map kept previous hwnd=0x{hwnd.ToInt64():X} prev={prev.Elements.Count} new={map.Elements.Count} (occluded)");
                         }
-                    });
-                    if (map != null)
-                    {
-                        lock (_lock)
+                        else
                         {
                             _maps[hwnd] = map;
-                            if (_maps.Count > 16)
-                            {
-                                var oldest = _maps.OrderBy(kv => kv.Value.Stamp).First().Key;
-                                if (oldest != hwnd) _maps.Remove(oldest);
-                            }
+                            Diag.Log($"smart map built hwnd=0x{hwnd.ToInt64():X} class={smart.ClassName} nodes={map.Count} elements={map.Elements.Count} complete={map.Completed}");
                         }
-                        Diag.Log($"smart map built hwnd=0x{hwnd.ToInt64():X} class={smart.ClassName} nodes={map.Count} elements={map.Elements.Count} complete={map.Completed}");
+                        if (_maps.Count > 16)
+                        {
+                            var oldest = _maps.OrderBy(kv => kv.Value.Stamp).First().Key;
+                            if (oldest != hwnd) _maps.Remove(oldest);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -274,6 +282,8 @@ public static class SmartRegionDetector
         var q = Query(smart, cursor, vx, vy, vw, vh);
         return q.Hit?.Rect;
     }
+
+    private static long MapTtl(ControlMap map) => map.Count > 8 ? FreshMs : map.Count == 0 ? 4000 : 1000;
 
     private static bool MapMatches(ControlMap map, SmartSnapshot smart)
     {
@@ -326,18 +336,18 @@ public static class SmartRegionDetector
         return new SmartHit { Rect = snapped, TypeName = best.TypeName, Name = best.Name, Atomic = best.Atomic };
     }
 
-    private static ControlMap? BuildMap(SmartSnapshot smart, int vx, int vy, int vw, int vh, Action<ControlMap> publish)
+    private static ControlMap? BuildMap(SmartSnapshot smart, int vx, int vy, int vw, int vh)
     {
         ControlMap? result = null;
         var thread = new Thread(() =>
         {
             try
             {
-                result = BuildOnSta(smart, vx, vy, vw, vh, publish);
+                result = BuildWithCom(smart, vx, vy, vw, vh);
             }
             catch (Exception ex)
             {
-                Diag.Log("uia build error: " + ex.Message);
+                Diag.Log("uia com error: " + ex.Message);
             }
         })
         {
@@ -346,11 +356,12 @@ public static class SmartRegionDetector
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join(BudgetMs + 600);
+        bool finished = thread.Join(BudgetMs + 500);
+        if (!finished) Diag.Log("uia com timeout");
         return result;
     }
 
-    private static ControlMap BuildOnSta(SmartSnapshot smart, int vx, int vy, int vw, int vh, Action<ControlMap> publish)
+    private static ControlMap BuildWithCom(SmartSnapshot smart, int vx, int vy, int vw, int vh)
     {
         var map = new ControlMap { RootHwnd = smart.RootHwnd, WindowRect = smart.WindowRect, DpiScale = smart.DpiScale, Stamp = Environment.TickCount64 };
         if (smart.RootHwnd == IntPtr.Zero) return map;
@@ -359,147 +370,89 @@ public static class SmartRegionDetector
         windowRect.Intersect(virtualRect);
         if (windowRect.Width < 8 || windowRect.Height < 8) return map;
 
-        var starts = new List<AutomationElement>();
+        var sw = Stopwatch.StartNew();
+        var uia = new UIA.CUIAutomation();
+        var root = uia.ElementFromHandle(smart.RootHwnd);
+        if (root == null)
+        {
+            map.Completed = true;
+            return map;
+        }
+        var cache = uia.CreateCacheRequest();
+        cache.AddProperty(30001);
+        cache.AddProperty(30003);
+        cache.AddProperty(30005);
+        cache.AddProperty(30022);
+        cache.TreeScope = UIA.TreeScope.TreeScope_Subtree;
+        var conds = new UIA.IUIAutomationCondition[ScopeTypeIds.Length];
+        for (int i = 0; i < ScopeTypeIds.Length; i++)
+            conds[i] = uia.CreatePropertyCondition(30003, ScopeTypeIds[i]);
+        var condition = uia.CreateOrConditionFromArray(conds);
+        UIA.IUIAutomationElementArray? all = null;
         try
         {
-            var rootEl = AutomationElement.FromHandle(smart.RootHwnd);
-            if (rootEl != null) starts.Add(rootEl);
+            all = root.FindAllBuildCache(UIA.TreeScope.TreeScope_Subtree, condition, cache);
         }
         catch (Exception ex)
         {
-            Diag.Log("uia fromhandle error: " + ex.Message);
+            Diag.Log("uia FindAllBuildCache error: " + ex.Message);
+            map.Completed = true;
+            return map;
         }
-        var children = new List<(IntPtr Hwnd, long Area)>();
-        try
+        if (all == null)
         {
-            EnumChildWindows(smart.RootHwnd, (h, _) =>
-            {
-                if (!IsWindowVisible(h)) return true;
-                if (!GetWindowRect(h, out RECT cr)) return true;
-                long w = cr.Right - cr.Left;
-                long hh = cr.Bottom - cr.Top;
-                if (w < 48 || hh < 48) return true;
-                if (cr.Right <= windowRect.Left || cr.Left >= windowRect.Right || cr.Bottom <= windowRect.Top || cr.Top >= windowRect.Bottom) return true;
-                children.Add((h, w * hh));
-                return true;
-            }, IntPtr.Zero);
+            map.Completed = true;
+            return map;
         }
-        catch
-        {
-        }
-        foreach (var ch in children.OrderByDescending(c => c.Area).Take(4))
+        int total = all.Length;
+        int added = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < total; i++)
         {
             try
             {
-                var el = AutomationElement.FromHandle(ch.Hwnd);
-                if (el != null) starts.Add(el);
+                var el = all.GetElement(i);
+                if (el == null) continue;
+                int typeId = el.CachedControlType;
+                bool isOff = false;
+                try { isOff = el.CachedIsOffscreen != 0; } catch { }
+                if (isOff) continue;
+                UIA.tagRECT br = el.CachedBoundingRectangle;
+                int w = br.right - br.left;
+                int h = br.bottom - br.top;
+                if (w < 2 || h < 2) continue;
+                var r = new Rect(br.left, br.top, w, h);
+                r.Intersect(windowRect);
+                r.Intersect(virtualRect);
+                if (r.Width < 2 || r.Height < 2) continue;
+                bool atomic = IsAtomic(typeId);
+                bool container = !atomic && IsContainer(typeId);
+                if (!atomic && !container) continue;
+                string key = typeId + ":" + (int)Math.Round(r.X) + "," + (int)Math.Round(r.Y) + "," + (int)Math.Round(r.Width) + "," + (int)Math.Round(r.Height);
+                if (!seen.Add(key)) continue;
+                added++;
+                map.Elements.Add(new MapElement
+                {
+                    Rect = r,
+                    TypeId = typeId,
+                    TypeName = TypeName(typeId),
+                    Name = el.CachedName ?? "",
+                    Atomic = atomic
+                });
             }
             catch (Exception ex)
             {
-                Diag.Log("uia child fromhandle error: " + ex.Message);
+                if (Diag.Enabled && added < 3) Diag.Log("uia element read error: " + ex.Message);
             }
         }
-
-        var sw = Stopwatch.StartNew();
-        int visited = 0;
-        int added = 0;
-        bool completed = true;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        long lastPublishMs = 0;
-        var stack = new Stack<(AutomationElement El, int Depth)>();
-        for (int i = starts.Count - 1; i >= 0; i--) stack.Push((starts[i], 0));
-
-        while (stack.Count > 0)
-        {
-            if (sw.ElapsedMilliseconds - lastPublishMs >= 110 && added > 0)
-            {
-                lastPublishMs = sw.ElapsedMilliseconds;
-                publish(new ControlMap
-                {
-                    RootHwnd = smart.RootHwnd,
-                    WindowRect = smart.WindowRect,
-                    DpiScale = smart.DpiScale,
-                    Stamp = Environment.TickCount64,
-                    Completed = false,
-                    Count = visited,
-                    Elements = new List<MapElement>(map.Elements)
-                });
-            }
-            if (visited >= MaxNodes || sw.ElapsedMilliseconds > BudgetMs)
-            {
-                completed = false;
-                break;
-            }
-            var (parent, depth) = stack.Pop();
-            if (depth >= MaxDepth) continue;
-            AutomationElement? child = null;
-            try { child = TreeWalker.ControlViewWalker.GetFirstChild(parent); } catch { }
-            if (child == null)
-            {
-                try { child = TreeWalker.RawViewWalker.GetFirstChild(parent); } catch { }
-            }
-            if (child == null) continue;
-            int guard = 0;
-            while (child != null && guard++ < 320)
-            {
-                if (visited >= MaxNodes || sw.ElapsedMilliseconds > BudgetMs)
-                {
-                    completed = false;
-                    break;
-                }
-                visited++;
-                AutomationElement? next = null;
-                try { next = TreeWalker.ControlViewWalker.GetNextSibling(child); } catch { }
-                if (next == null)
-                {
-                    try { next = TreeWalker.RawViewWalker.GetNextSibling(child); } catch { }
-                }
-                int typeId = 0;
-                try
-                {
-                    var cur = child.Current;
-                    var ct = cur.ControlType;
-                    typeId = ct?.Id ?? 0;
-                    var raw = cur.BoundingRectangle;
-                    if (!raw.IsEmpty && raw.Width >= 2 && raw.Height >= 2 && !double.IsInfinity(raw.X) && !double.IsInfinity(raw.Y))
-                    {
-                        var r = Rect.Intersect(raw, windowRect);
-                        r.Intersect(virtualRect);
-                        if (r.Width >= 2 && r.Height >= 2)
-                        {
-                            bool atomic = IsAtomic(typeId);
-                            bool container = !atomic && IsContainer(typeId);
-                            if (atomic || container)
-                            {
-                                string key = typeId + ":" + (int)Math.Round(r.X) + "," + (int)Math.Round(r.Y) + "," + (int)Math.Round(r.Width) + "," + (int)Math.Round(r.Height);
-                                if (seen.Add(key))
-                                {
-                                    added++;
-                                    map.Elements.Add(new MapElement
-                                    {
-                                        Rect = r,
-                                        TypeId = typeId,
-                                        TypeName = ct?.ProgrammaticName?.Replace("ControlType.", "") ?? "",
-                                        Atomic = atomic
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                }
-                if (depth + 1 < MaxDepth && !IsLeaf(typeId))
-                {
-                    stack.Push((child, depth + 1));
-                }
-                child = next;
-            }
-        }
-        map.Completed = completed;
-        map.Count = visited;
+        map.Completed = true;
+        map.Count = total;
         map.Stamp = Environment.TickCount64;
+        if (Diag.Enabled)
+        {
+            var sample = string.Join(" | ", map.Elements.Take(10).Select(e => $"{e.TypeName}[{(int)e.Rect.X},{(int)e.Rect.Y} {(int)e.Rect.Width}x{(int)e.Rect.Height}]"));
+            Diag.Log($"uia com ok {sw.ElapsedMilliseconds}ms total={total} added={added} sample={sample}");
+        }
         return map;
     }
 
@@ -507,7 +460,37 @@ public static class SmartRegionDetector
 
     private static bool IsContainer(int id) => id is 50008 or 50009 or 50018 or 50021 or 50023 or 50025 or 50026 or 50028 or 50030 or 50033 or 50034 or 50036;
 
-    private static bool IsLeaf(int id) => id is 50020 or 50006 or 50038 or 50012 or 50014 or 50037 or 50022 or 50027 or 50000 or 50002 or 50004 or 50005 or 50011 or 50013 or 50015 or 50016 or 50035 or 50019 or 50007 or 50029 or 50024;
+    private static string TypeName(int id) => id switch
+    {
+        50000 => "Button",
+        50002 => "CheckBox",
+        50003 => "ComboBox",
+        50004 => "Edit",
+        50005 => "Hyperlink",
+        50007 => "ListItem",
+        50008 => "List",
+        50009 => "Menu",
+        50011 => "MenuItem",
+        50013 => "RadioButton",
+        50015 => "Slider",
+        50016 => "Spinner",
+        50018 => "Tab",
+        50019 => "TabItem",
+        50021 => "ToolBar",
+        50023 => "Tree",
+        50024 => "TreeItem",
+        50025 => "Custom",
+        50026 => "Group",
+        50028 => "DataGrid",
+        50029 => "DataItem",
+        50030 => "Document",
+        50031 => "SplitButton",
+        50033 => "Pane",
+        50034 => "Header",
+        50035 => "HeaderItem",
+        50036 => "Table",
+        _ => id.ToString()
+    };
 
     private static Rect GetMonitorWorkArea(POINT cursor)
     {
