@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:ZJie.Controls"
         Title="Z截 - 截图" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
-        Topmost="True" AllowsTransparency="False" Background="Black" WindowStartupLocation="Manual"
+        Topmost="True" AllowsTransparency="True" Background="Transparent" WindowStartupLocation="Manual"
         UseLayoutRounding="True" SnapsToDevicePixels="True" FontFamily="Microsoft YaHei UI"
         PreviewKeyDown="Window_PreviewKeyDown" Loaded="Window_Loaded" Closed="Window_Closed">
     <Window.Resources>
