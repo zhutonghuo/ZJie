@@ -7,7 +7,7 @@
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-a78bfa"></a>
     <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4">
     <img alt=".NET" src="https://img.shields.io/badge/.NET-10%20WPF-512bd4">
-    <img alt="Version" src="https://img.shields.io/badge/version-v1.6.0-2563eb">
+    <img alt="Version" src="https://img.shields.io/badge/version-v1.6.1-2563eb">
   </p>
   <p>
     <b>官网与下载：<a href="https://zhutonghuo.xyz/zj/">https://zhutonghuo.xyz/zj/</a></b>
@@ -60,7 +60,7 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 - 官方网站：**<https://zhutonghuo.xyz/zj/>**
 - GitHub Releases：<https://github.com/zhutonghuo/ZJie/releases>
 
-最新 v1.6.0 发布包为单文件 `ZJie.exe`（约 25.9 MB），另有 zip 压缩包（约 6.6 MB），解压后双击即用。旧版 v1.5.1、v1.5.0、v1.4.0、v1.3.0、v1.2.1、v1.2.0、v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
+最新 v1.6.1 发布包为单文件 `ZJie.exe`（约 25.9 MB），另有 zip 压缩包（约 6.6 MB），解压后双击即用。旧版 v1.6.0、v1.5.1、v1.5.0、v1.4.0、v1.3.0、v1.2.1、v1.2.0、v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
 
 ## 从源码构建
 
