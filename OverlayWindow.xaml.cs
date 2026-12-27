@@ -58,6 +58,7 @@ public partial class OverlayWindow : Window
     private IntPtr _smartTriedHwnd;
     private long _smartTriedMs;
     private DispatcherTimer? _smartPoll;
+    private SmartSnapshot? _lastSmartSnapshot;
     private Rect _selView;
     private Rect _selAnimFrom;
     private Rect _selAnimTo;
@@ -99,9 +100,10 @@ public partial class OverlayWindow : Window
 
     public int InteractionVersion => _interactionVersion;
 
-    public OverlayWindow(BitmapSource snapshot, int virtualLeft, int virtualTop, POINT cursor, Rect fastScreenRect)
+    public OverlayWindow(BitmapSource snapshot, int virtualLeft, int virtualTop, POINT cursor, Rect fastScreenRect, SmartSnapshot? initialSmart = null)
     {
         InitializeComponent();
+        _lastSmartSnapshot = initialSmart;
         InputMethod.SetIsInputMethodEnabled(Surface, false);
         _snapshot = snapshot;
         _vx = virtualLeft;
@@ -218,6 +220,7 @@ public partial class OverlayWindow : Window
     {
         _probeTimer?.Stop();
         _smartPoll?.Stop();
+        _lastSmartSnapshot = null;
         _hasSmartPt = false;
         _smartWaitHwnd = IntPtr.Zero;
     }
@@ -261,15 +264,24 @@ public partial class OverlayWindow : Window
         if (!CanSmartProbe()) return;
         Point p = _lastMousePx;
         POINT pt = new POINT { X = (int)Math.Round(_vx + p.X), Y = (int)Math.Round(_vy + p.Y) };
-        SmartSnapshot smart;
-        try
+        SmartSnapshot? smart = null;
+        if (_lastSmartSnapshot != null && _lastSmartSnapshot.RootHwnd != IntPtr.Zero
+            && _sel.Width * _sel.Height <= 1200000 && _sel.Contains(p))
         {
-            smart = SmartRegionDetector.GetFastSnapshot(pt, _vx, _vy, (int)_pxW, (int)_pxH);
+            smart = _lastSmartSnapshot;
         }
-        catch (Exception ex)
+        if (smart == null)
         {
-            Diag.Log("smart snapshot error: " + ex.Message);
-            return;
+            try
+            {
+                smart = SmartRegionDetector.GetFastSnapshot(pt, _vx, _vy, (int)_pxW, (int)_pxH);
+                _lastSmartSnapshot = smart;
+            }
+            catch (Exception ex)
+            {
+                Diag.Log("smart snapshot error: " + ex.Message);
+                return;
+            }
         }
         if (!CanSmartProbe()) return;
         var q = SmartRegionDetector.Query(smart, pt, _vx, _vy, (int)_pxW, (int)_pxH);
