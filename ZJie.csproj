@@ -11,9 +11,9 @@
     <ApplicationIcon>Assets\ZJie.ico</ApplicationIcon>
     <AssemblyName>Z截</AssemblyName>
     <RootNamespace>ZJie</RootNamespace>
-    <Version>1.6.2</Version>
-    <FileVersion>1.6.2.0</FileVersion>
-    <AssemblyVersion>1.6.2.0</AssemblyVersion>
+    <Version>1.6.3</Version>
+    <FileVersion>1.6.3.0</FileVersion>
+    <AssemblyVersion>1.6.3.0</AssemblyVersion>
     <Product>Z截</Product>
     <AssemblyTitle>Z截</AssemblyTitle>
     <Company>烛童火</Company>
