@@ -259,6 +259,7 @@ public partial class App : Application
             }
             Diag.Log($"capture screen vx={vx} vy={vy} {vw}x{vh} cursor={cursor.X},{cursor.Y}");
             var smart = SmartRegionDetector.GetFastSnapshot(cursor, vx, vy, vw, vh);
+            _ = SmartRegionDetector.RequestMapAsync(smart, vx, vy, vw, vh);
             var overlay = new OverlayWindow(snapshot, vx, vy, cursor, smart.WindowRect);
             _overlay = overlay;
             overlay.Closed += (_, _) =>
