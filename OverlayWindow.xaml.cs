@@ -100,7 +100,7 @@ public partial class OverlayWindow : Window
 
     public int InteractionVersion => _interactionVersion;
 
-    public OverlayWindow(BitmapSource snapshot, int virtualLeft, int virtualTop, POINT cursor, Rect fastScreenRect, SmartSnapshot? initialSmart = null)
+    public OverlayWindow(BitmapSource snapshot, int virtualLeft, int virtualTop, POINT cursor, Rect fastScreenRect, SmartSnapshot? initialSmart = null, bool editorMode = false)
     {
         InitializeComponent();
         _lastSmartSnapshot = initialSmart;
@@ -110,10 +110,29 @@ public partial class OverlayWindow : Window
         _vy = virtualTop;
         _pxW = snapshot.PixelWidth;
         _pxH = snapshot.PixelHeight;
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = SystemParameters.VirtualScreenWidth;
-        Height = SystemParameters.VirtualScreenHeight;
+        if (editorMode)
+        {
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            ResizeMode = ResizeMode.CanResize;
+            ShowInTaskbar = true;
+            Topmost = true;
+            AllowsTransparency = false;
+            Background = new SolidColorBrush(Color.FromRgb(16, 20, 28));
+            Title = "Z截 · 图片编辑";
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            double scale = Math.Min(1440.0 / _pxW, 900.0 / _pxH);
+            scale = Math.Min(1.0, scale);
+            if (scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale)) scale = 1.0;
+            Width = Math.Max(520, _pxW * scale);
+            Height = Math.Max(420, _pxH * scale + 84);
+        }
+        else
+        {
+            Left = SystemParameters.VirtualScreenLeft;
+            Top = SystemParameters.VirtualScreenTop;
+            Width = SystemParameters.VirtualScreenWidth;
+            Height = SystemParameters.VirtualScreenHeight;
+        }
 
         Surface.Snapshot = snapshot;
         Surface.Annotations = _anns;
@@ -127,7 +146,7 @@ public partial class OverlayWindow : Window
         _sel = SnapRect(local);
         _selView = _sel;
         _hasSelection = true;
-        _autoLocked = true;
+        _autoLocked = !editorMode;
         _lastMousePx = new Point(Math.Clamp(cursor.X - _vx, 0, _pxW), Math.Clamp(cursor.Y - _vy, 0, _pxH));
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1750) };
@@ -2000,7 +2019,7 @@ public partial class OverlayWindow : Window
             var bmp = ExportBitmap();
             ClipboardService.SetImageWithRetry(bmp);
             CloseOverlay();
-            if (Application.Current is App app) app.ShowBalloon("已复制选区图片", "图片已复制到剪贴板，可直接粘贴");
+            if (Application.Current is App app) app.NotifyImageReady(bmp, "已复制选区图片", "图片已复制到剪贴板，可直接粘贴");
         }
         catch (Exception ex)
         {
@@ -2060,7 +2079,7 @@ public partial class OverlayWindow : Window
             }
             string savedPath = dlg.FileName;
             CloseOverlay();
-            if (Application.Current is App app) app.ShowBalloon("截图已保存", savedPath);
+            if (Application.Current is App app) app.NotifyImageReady(bmp, "截图已保存", savedPath);
         }
         catch (Exception ex)
         {
