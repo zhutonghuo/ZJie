@@ -7,7 +7,7 @@
     <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-a78bfa"></a>
     <img alt="Platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4">
     <img alt=".NET" src="https://img.shields.io/badge/.NET-10%20WPF-512bd4">
-    <img alt="Version" src="https://img.shields.io/badge/version-v1.6.3-2563eb">
+    <img alt="Version" src="https://img.shields.io/badge/version-v1.7.0-2563eb">
   </p>
   <p>
     <b>官网与下载：<a href="https://zhutonghuo.xyz/zj/">https://zhutonghuo.xyz/zj/</a></b>
@@ -27,6 +27,7 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 - **图内选字（OCR）**：点击工具栏「识别文字」，在原图上叠加按句合并的文字框——不弹新窗口。按住拖选文字、松开后仅选中高亮，**不会自动复制**；之后按 `Ctrl+C`（或选区上右键 → 复制）才会写入剪贴板。单击选中一段，双击选中整行；不同段也能一次拖选、按顺序拼接复制；识别按钮上方悬浮「段间换行」胶囊，勾选后跨段复制自动换行。鼠标只在文字上变成文本光标，工具栏或无字区域保持箭头。识别使用 Windows 自带离线 OCR，图片不出本机。
 - **批注**：矩形、椭圆、箭头、自由画笔、荧光笔、文字批注；7 种颜色、3 档粗细、撤销 / 重做。文字批注支持中文输入法，其余状态自动屏蔽输入法，单键快捷键不被输入法拦截。
 - **一键带走**：`Enter` 或 `Ctrl+C` 复制带批注的成图到剪贴板，`Ctrl+S` 保存 PNG。
+- **复制后二次编辑**：复制或导出图片后，右下角弹出自绘通知卡片（缩略图 + 点击继续编辑），点击即可打开图片编辑窗口，继续使用工具栏批注、识别文字、裁剪选区，或再次复制 / 导出；不再经过 Windows 通知中心抢焦点。
 - **托盘常驻**：关闭窗口不退出，右键托盘图标可再次打开欢迎页、再次截图或退出。
 - **自定义快捷键**：欢迎页点击快捷键按钮后直接按下新组合键即可录制；支持 `Ctrl / Alt / Shift / Win` 搭配字母 A–Z、数字 0–9 或 F1–F12。被其他程序占用时会提示并保留原热键，配置保存在 `%APPDATA%\ZJie\settings.json`。
 - **开机自启动开关**：欢迎页一键开关；开启后写入当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `ZJie` 值（`"ZJie.exe" --silent`），登录后静默驻留托盘、不弹欢迎页，无需管理员权限。
@@ -60,7 +61,7 @@ Z截是一款 **Windows 原生截图工具**（C# / WPF，不依赖 Python / Ele
 - 官方网站：**<https://zhutonghuo.xyz/zj/>**
 - GitHub Releases：<https://github.com/zhutonghuo/ZJie/releases>
 
-最新 v1.6.3 发布包为单文件 `ZJie.exe`（约 25.9 MB），另有 zip 压缩包（约 6.6 MB），解压后双击即用。旧版 v1.6.2、v1.6.1、v1.6.0、v1.5.1、v1.5.0、v1.4.0、v1.3.0、v1.2.1、v1.2.0、v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
+最新 v1.7.0 发布包为单文件 `ZJie.exe`（约 25.9 MB），另有 zip 压缩包（约 6.6 MB），解压后双击即用。旧版 v1.6.3、v1.6.2、v1.6.1、v1.6.0、v1.5.1、v1.5.0、v1.4.0、v1.3.0、v1.2.1、v1.2.0、v1.1.1、v1.1.0 与 v1.0.0 仍保留在 Releases。
 
 ## 从源码构建
 
