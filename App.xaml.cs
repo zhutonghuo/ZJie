@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
 using WinForms = System.Windows.Forms;
@@ -19,6 +20,9 @@ public partial class App : Application
     private WinForms.ContextMenuStrip? _trayMenu;
     private WelcomeWindow? _welcome;
     private OverlayWindow? _overlay;
+    private readonly List<OverlayWindow> _editors = new();
+    private BitmapSource? _lastCopiedImage;
+    private ImageToastWindow? _imageToast;
     private bool _hotkeyOk;
     private bool _exiting;
     private bool _trayTipShown;
@@ -214,6 +218,7 @@ public partial class App : Application
             Visible = true
         };
         _tray.DoubleClick += (_, _) => Dispatcher.BeginInvoke(new Action(StartCapture), DispatcherPriority.Normal);
+        _tray.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(new Action(OpenLastImageEditor), DispatcherPriority.Normal);
     }
 
     private void ShowWelcome()
@@ -311,6 +316,47 @@ public partial class App : Application
         }
     }
 
+    public void NotifyImageReady(BitmapSource image, string title, string text)
+    {
+        _lastCopiedImage = image;
+        try
+        {
+            _imageToast?.Close();
+            _imageToast = new ImageToastWindow(image, title, text, OpenLastImageEditor);
+            _imageToast.Show();
+            _imageToast.Activate();
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("image toast failed: " + ex.Message);
+            ShowBalloon(title, text + " · 点击继续编辑");
+        }
+    }
+
+    public async void OpenLastImageEditor()
+    {
+        if (_exiting || _lastCopiedImage == null) return;
+        try
+        {
+            var image = _lastCopiedImage;
+            var editor = new OverlayWindow(image, 0, 0,
+                new POINT { X = image.PixelWidth / 2, Y = image.PixelHeight / 2 },
+                new Rect(0, 0, image.PixelWidth, image.PixelHeight), null, true);
+            _editors.Add(editor);
+            editor.Closed += (_, _) => _editors.Remove(editor);
+            editor.Show();
+            await Task.Delay(550);
+            if (!editor.IsVisible) return;
+            SwitchToThisWindow(new WindowInteropHelper(editor).Handle, true);
+            editor.Activate();
+            editor.Focus();
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("open image editor failed: " + ex.Message);
+        }
+    }
+
     private void ExitApp()
     {
         if (_exiting) return;
@@ -334,6 +380,22 @@ public partial class App : Application
                 _overlay.Close();
                 _overlay = null;
             }
+        }
+        catch
+        {
+        }
+        try
+        {
+            _imageToast?.Close();
+            _imageToast = null;
+        }
+        catch
+        {
+        }
+        try
+        {
+            foreach (var editor in _editors.ToArray()) editor.Close();
+            _editors.Clear();
         }
         catch
         {
