@@ -123,8 +123,15 @@ public partial class OverlayWindow : Window
             double scale = Math.Min(1440.0 / _pxW, 900.0 / _pxH);
             scale = Math.Min(1.0, scale);
             if (scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale)) scale = 1.0;
-            Width = Math.Max(520, _pxW * scale);
-            Height = Math.Max(420, _pxH * scale + 84);
+            ToolbarHost.Visibility = Visibility.Visible;
+            ToolbarHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double toolbarW = ToolbarHost.DesiredSize.Width;
+            ToolbarHost.Visibility = Visibility.Collapsed;
+            double minW = Math.Max(560, toolbarW + 24);
+            Width = Math.Max(minW, _pxW * scale);
+            Height = Math.Max(470, _pxH * scale + 84);
+            MinWidth = minW;
+            MinHeight = 470;
         }
         else
         {
@@ -387,6 +394,7 @@ public partial class OverlayWindow : Window
         _dipX = Surface.ActualWidth / _pxW;
         _dipY = Surface.ActualHeight / _pxH;
         _pxPerDip = 1.0 / Math.Max(0.0001, _dipX);
+        Surface.SizeChanged += Surface_SizeChanged;
         SyncSurface();
         UpdateChrome();
         UpdateCursor(_lastMousePx);
@@ -1735,15 +1743,47 @@ public partial class OverlayWindow : Window
         Rect layoutSel = _autoLocked && _selView.Width >= 1 ? _selView : _sel;
         var selDip = new Rect(layoutSel.X * _dipX, layoutSel.Y * _dipY, layoutSel.Width * _dipX, layoutSel.Height * _dipY);
         bool showBar = ToolbarHost.Visibility == Visibility.Visible;
-        double tbW = showBar && ToolbarHost.ActualWidth > 1 ? ToolbarHost.ActualWidth : 780;
-        double tbH = showBar && ToolbarHost.ActualHeight > 1 ? ToolbarHost.ActualHeight : 46;
+        double tbW = showBar && ToolbarHost.ActualWidth > 1 ? ToolbarHost.ActualWidth : 0;
+        if (showBar && tbW < 700)
+        {
+            ToolbarHost.UpdateLayout();
+            if (ToolbarHost.ActualWidth > 700) tbW = ToolbarHost.ActualWidth;
+            else
+            {
+                ToolbarHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double measured = ToolbarHost.DesiredSize.Width;
+                if (measured > 700) tbW = measured;
+                else tbW = 780;
+            }
+        }
+        double tbH = showBar && ToolbarHost.ActualHeight > 1 ? ToolbarHost.ActualHeight : 0;
+        if (showBar && tbH < 20)
+        {
+            ToolbarHost.UpdateLayout();
+            if (ToolbarHost.ActualHeight > 20) tbH = ToolbarHost.ActualHeight;
+            else
+            {
+                ToolbarHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                tbH = ToolbarHost.DesiredSize.Height > 20 ? ToolbarHost.DesiredSize.Height : 46;
+            }
+        }
+        tbW = Math.Min(tbW, Math.Max(320, sw - 16));
         bool showMode = ModeHint.Visibility == Visibility.Visible;
         double mhW = 0;
         double mhH = 0;
         if (showMode)
         {
-            mhW = ModeHint.ActualWidth > 1 ? ModeHint.ActualWidth : 120;
-            mhH = ModeHint.ActualHeight > 1 ? ModeHint.ActualHeight : 26;
+            if (ModeHint.ActualWidth < 1)
+            {
+                ModeHint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                mhW = ModeHint.DesiredSize.Width > 1 ? ModeHint.DesiredSize.Width : 120;
+                mhH = ModeHint.DesiredSize.Height > 1 ? ModeHint.DesiredSize.Height : 26;
+            }
+            else
+            {
+                mhW = ModeHint.ActualWidth;
+                mhH = ModeHint.ActualHeight;
+            }
         }
         double gap = 10;
         double blockH = tbH + (showMode ? mhH + 8 : 0);
@@ -1753,11 +1793,11 @@ public partial class OverlayWindow : Window
         else
         {
             top = selDip.Bottom - blockH - gap;
-            if (top < 8) top = 8;
-            if (top + blockH > sh - 8) top = Math.Max(8, sh - 8 - blockH);
         }
+        top = Math.Clamp(top, 8, Math.Max(8, sh - blockH - 8));
         double x = selDip.Left + (selDip.Width - tbW) / 2;
-        x = Math.Clamp(x, 10, Math.Max(10, sw - tbW - 10));
+        x = Math.Clamp(x, 8, Math.Max(8, sw - tbW - 8));
+        if (Diag.Enabled) Diag.Log($"chrome layout sw={sw:F0} sh={sh:F0} tb={tbW:F0}x{tbH:F0} sel={selDip.X:F0},{selDip.Y:F0} {selDip.Width:F0}x{selDip.Height:F0} => x={x:F0} top={top:F0}");
         ToolbarHost.Margin = new Thickness(x, top, 0, 0);
         if (showBar && BtnOcrWrap.Visibility == Visibility.Visible)
         {
@@ -1806,6 +1846,24 @@ public partial class OverlayWindow : Window
             }
         }
         SizeBadge.Margin = new Thickness(bx, by, 0, 0);
+        if (showBar)
+        {
+            double safeTop = Math.Max(0, sh - tbH - 4);
+            if (top > safeTop) top = safeTop;
+            if (x < 4) x = 4;
+            if (x + tbW > sw - 4) x = Math.Max(4, sw - tbW - 4);
+            ToolbarHost.Margin = new Thickness(x, top, 0, 0);
+        }
+        UpdateCursor(_lastMousePx);
+    }
+
+    private void Surface_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _dipX = Surface.ActualWidth / _pxW;
+        _dipY = Surface.ActualHeight / _pxH;
+        _pxPerDip = 1.0 / Math.Max(0.0001, _dipX);
+        SyncSurface();
+        UpdateChrome();
         UpdateCursor(_lastMousePx);
     }
 
