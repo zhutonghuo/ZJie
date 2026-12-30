@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
 using WinForms = System.Windows.Forms;
+using ZJie.Models;
 using ZJie.Services;
 using static ZJie.Services.NativeMethods;
 
@@ -13,6 +14,7 @@ public partial class App : Application
 {
     private const string HotkeyWindowTitle = "ZJie.Hidden.Hotkey.7F3A";
     private const int HotkeyId = 1;
+    private const int MaxMemoryShots = 12;
 
     private Mutex? _mutex;
     private HwndSource? _hotkeySource;
@@ -21,6 +23,7 @@ public partial class App : Application
     private WelcomeWindow? _welcome;
     private OverlayWindow? _overlay;
     private readonly List<OverlayWindow> _editors = new();
+    private readonly List<MemoryShot> _memoryShots = new();
     private BitmapSource? _lastCopiedImage;
     private ImageToastWindow? _imageToast;
     private bool _hotkeyOk;
@@ -156,6 +159,33 @@ public partial class App : Application
         }
     }
 
+    private string? SetAutoSaveMemory(bool enabled)
+    {
+        _settings.AutoSaveMemory = enabled;
+        _settings.Save();
+        Diag.Log("autosave memory " + enabled);
+        return null;
+    }
+
+    public bool AutoSaveMemory => _settings.AutoSaveMemory;
+
+    public void AddMemoryShot(BitmapSource image)
+    {
+        if (image == null) return;
+        try
+        {
+            if (image.CanFreeze && !image.IsFrozen) image.Freeze();
+            while (_memoryShots.Count >= MaxMemoryShots) _memoryShots.RemoveAt(_memoryShots.Count - 1);
+            _memoryShots.Insert(0, new MemoryShot { Image = image, Time = DateTime.Now });
+            Diag.Log($"memory shot saved {image.PixelWidth}x{image.PixelHeight} total={_memoryShots.Count}");
+            if (_welcome != null && _welcome.IsVisible) _welcome.RefreshMemory();
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("memory shot failed: " + ex.Message);
+        }
+    }
+
     private void UpdateHotkeyUi()
     {
         if (_trayShotItem != null) _trayShotItem.ShortcutKeyDisplayString = HotkeyText;
@@ -226,9 +256,9 @@ public partial class App : Application
         if (_exiting || _overlay != null) return;
         if (_welcome == null)
         {
-            _welcome = new WelcomeWindow(StartCapture, OnWelcomeHiddenToTray, TryApplyHotkey, SetAutoStart);
+            _welcome = new WelcomeWindow(StartCapture, OnWelcomeHiddenToTray, TryApplyHotkey, SetAutoStart, SetAutoSaveMemory, () => _memoryShots, OpenImageEditor);
         }
-        _welcome.SyncSettings(_hotkeyMods, _hotkeyVk, AutoStartService.IsEnabled(), _hotkeyOk);
+        _welcome.SyncSettings(_hotkeyMods, _hotkeyVk, AutoStartService.IsEnabled(), _hotkeyOk, _settings.AutoSaveMemory);
         if (_welcome.WindowState == WindowState.Minimized) _welcome.WindowState = WindowState.Normal;
         if (!_welcome.IsVisible) _welcome.Show();
         _welcome.Activate();
@@ -333,12 +363,16 @@ public partial class App : Application
         }
     }
 
-    public async void OpenLastImageEditor()
+    public void OpenLastImageEditor()
     {
-        if (_exiting || _lastCopiedImage == null) return;
+        if (_lastCopiedImage != null) OpenImageEditor(_lastCopiedImage);
+    }
+
+    public async void OpenImageEditor(BitmapSource? image)
+    {
+        if (_exiting || image == null) return;
         try
         {
-            var image = _lastCopiedImage;
             var editor = new OverlayWindow(image, 0, 0,
                 new POINT { X = image.PixelWidth / 2, Y = image.PixelHeight / 2 },
                 new Rect(0, 0, image.PixelWidth, image.PixelHeight), null, true);
