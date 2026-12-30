@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ZJie.Models;
 using ZJie.Services;
 
 namespace ZJie;
@@ -14,6 +16,9 @@ public partial class WelcomeWindow : Window
     private readonly Action _onHideToTray;
     private readonly Func<uint, uint, bool> _applyHotkey;
     private readonly Func<bool, string?> _applyAutoStart;
+    private readonly Func<bool, string?> _applyAutoSave;
+    private readonly Func<IReadOnlyList<MemoryShot>> _getMemoryShots;
+    private readonly Action<BitmapSource?> _openMemoryShot;
     private uint _hotkeyMods = HotkeyUtil.DefaultModifiers;
     private uint _hotkeyVk = HotkeyUtil.DefaultKey;
     private bool _capturingHotkey;
@@ -37,25 +42,67 @@ public partial class WelcomeWindow : Window
         }
     }
 
-    public WelcomeWindow(Action onCapture, Action onHideToTray, Func<uint, uint, bool> applyHotkey, Func<bool, string?> applyAutoStart)
+    public WelcomeWindow(Action onCapture, Action onHideToTray, Func<uint, uint, bool> applyHotkey, Func<bool, string?> applyAutoStart, Func<bool, string?> applyAutoSave, Func<IReadOnlyList<MemoryShot>> getMemoryShots, Action<BitmapSource?> openMemoryShot)
     {
         InitializeComponent();
         _onCapture = onCapture;
         _onHideToTray = onHideToTray;
         _applyHotkey = applyHotkey;
         _applyAutoStart = applyAutoStart;
+        _applyAutoSave = applyAutoSave;
+        _getMemoryShots = getMemoryShots;
+        _openMemoryShot = openMemoryShot;
     }
 
-    public void SyncSettings(uint modifiers, uint key, bool autoStart, bool hotkeyOk)
+    public void SyncSettings(uint modifiers, uint key, bool autoStart, bool hotkeyOk, bool autoSave)
     {
         _capturingHotkey = false;
         _hotkeyMods = modifiers;
         _hotkeyVk = key;
         AutoStartToggle.IsChecked = autoStart;
+        AutoSaveToggle.IsChecked = autoSave;
         HotkeyOk = hotkeyOk;
         SettingsMsg.Visibility = Visibility.Collapsed;
         SettingsMsg.Text = "";
         RenderHotkeyUi();
+        RefreshMemory();
+    }
+
+    public void RefreshMemory()
+    {
+        var shots = _getMemoryShots();
+        MemoryStrip.Children.Clear();
+        MemoryCount.Text = shots.Count + " 张";
+        MemoryPanel.Visibility = shots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var shot in shots)
+        {
+            var img = shot.Image;
+            var thumb = new Border
+            {
+                Width = 96,
+                Height = 60,
+                CornerRadius = new CornerRadius(8),
+                Margin = new Thickness(0, 0, 8, 0),
+                Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill },
+                Cursor = Cursors.Hand,
+                ToolTip = $"{shot.Time:HH:mm:ss} · {shot.PixelWidth} × {shot.PixelHeight} · 点击打开图片编辑"
+            };
+            thumb.MouseLeftButtonUp += (_, _) => _openMemoryShot(img);
+            MemoryStrip.Children.Add(thumb);
+        }
+        ApplyWindowHeight(shots.Count > 0);
+    }
+
+    private void ApplyWindowHeight(bool withMemory)
+    {
+        double target = withMemory ? 860 : 760;
+        if (Math.Abs(Height - target) < 0.5) return;
+        if (IsLoaded)
+        {
+            double delta = target - Height;
+            Top = Math.Max(0, Top - delta / 2);
+        }
+        Height = target;
     }
 
     private void RenderHotkeyUi()
@@ -228,6 +275,19 @@ public partial class WelcomeWindow : Window
             return;
         }
         ShowSettingsMessage(want ? "已开启开机自启动：登录 Windows 后将静默驻留托盘" : "已关闭开机自启动", 1);
+    }
+
+    private void AutoSaveToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool want = AutoSaveToggle.IsChecked == true;
+        string? err = _applyAutoSave(want);
+        if (err != null)
+        {
+            AutoSaveToggle.IsChecked = !want;
+            ShowSettingsMessage(err, 2);
+            return;
+        }
+        ShowSettingsMessage(want ? "已开启：确认选区或框选松手后，截图自动存入内存" : "已关闭自动保存到内存（已存的截图保留到本次程序结束）", 1);
     }
 
     private void ShowSettingsMessage(string text, int kind)
