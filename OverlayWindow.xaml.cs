@@ -45,6 +45,7 @@ public partial class OverlayWindow : Window
     private double _dipY = 1.0;
     private double _pxPerDip = 1.0;
     private bool _closed;
+    private bool _isEditorMode;
 
     private bool _hasSelection;
     private Rect _sel;
@@ -103,6 +104,7 @@ public partial class OverlayWindow : Window
     public OverlayWindow(BitmapSource snapshot, int virtualLeft, int virtualTop, POINT cursor, Rect fastScreenRect, SmartSnapshot? initialSmart = null, bool editorMode = false)
     {
         InitializeComponent();
+        _isEditorMode = editorMode;
         _lastSmartSnapshot = initialSmart;
         InputMethod.SetIsInputMethodEnabled(Surface, false);
         _snapshot = snapshot;
@@ -385,8 +387,27 @@ public partial class OverlayWindow : Window
         SyncSurface();
         UpdateChrome();
         UpdateCursor(p);
-        ShowToast("已确认选区 · 拖动边角可微调，选工具即可批注", false);
-        Diag.Log($"smart confirm => {Dims()}");
+        bool saved = AutoSaveSelectionToMemory();
+        ShowToast(saved ? "已确认选区 · 已自动存入内存 · 拖动边角可微调" : "已确认选区 · 拖动边角可微调，选工具即可批注", false);
+        Diag.Log($"smart confirm => {Dims()} memory={saved}");
+    }
+
+    private bool AutoSaveSelectionToMemory()
+    {
+        if (_isEditorMode || _closed || !_hasSelection) return false;
+        if (_sel.Width < 2 || _sel.Height < 2) return false;
+        if (Application.Current is not App app || !app.AutoSaveMemory) return false;
+        try
+        {
+            var bmp = ExportBitmap(false);
+            app.AddMemoryShot(bmp);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("auto save memory failed: " + ex.Message);
+            return false;
+        }
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -775,6 +796,7 @@ public partial class OverlayWindow : Window
             SyncSurface();
             UpdateChrome();
             UpdateCursor(_lastMousePx);
+            if (AutoSaveSelectionToMemory()) ShowToast("已框选完成 · 已自动存入内存", false);
             return;
         }
 
@@ -2048,7 +2070,7 @@ public partial class OverlayWindow : Window
         return new Int32Rect(x, y, w, h);
     }
 
-    private BitmapSource ExportBitmap()
+    private BitmapSource ExportBitmap(bool includeAnnotations = true)
     {
         var r = ToIntRect(_sel);
         var visual = new DrawingVisual();
@@ -2058,7 +2080,7 @@ public partial class OverlayWindow : Window
             dc.PushClip(new RectangleGeometry(new Rect(0, 0, r.Width, r.Height)));
             dc.PushTransform(new TranslateTransform(-r.X, -r.Y));
             dc.DrawImage(_snapshot, new Rect(0, 0, _pxW, _pxH));
-            AnnotationRenderer.Draw(dc, _anns);
+            if (includeAnnotations) AnnotationRenderer.Draw(dc, _anns);
             dc.Pop();
             dc.Pop();
         }
