@@ -209,7 +209,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="Z截" FontSize="34" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
                                 <Border Background="#25FFFFFF" CornerRadius="8" Padding="8,3,8,3" Margin="12,6,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="v1.8.0" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#EAF2FF"/>
+                                    <TextBlock Text="v1.8.1" FontFamily="Segoe UI" FontSize="11.5" FontWeight="SemiBold" Foreground="#EAF2FF"/>
                                 </Border>
                             </StackPanel>
                             <TextBlock Text="看到哪里，截到哪里 · 文字随手带走" FontSize="13" Foreground="#E3EDFF" Margin="1,5,0,0"/>
