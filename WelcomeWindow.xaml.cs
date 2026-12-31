@@ -19,6 +19,7 @@ public partial class WelcomeWindow : Window
     private readonly Func<bool, string?> _applyAutoSave;
     private readonly Func<IReadOnlyList<MemoryShot>> _getMemoryShots;
     private readonly Action<BitmapSource?> _openMemoryShot;
+    private readonly Action<Guid> _removeMemoryShot;
     private uint _hotkeyMods = HotkeyUtil.DefaultModifiers;
     private uint _hotkeyVk = HotkeyUtil.DefaultKey;
     private bool _capturingHotkey;
@@ -42,7 +43,7 @@ public partial class WelcomeWindow : Window
         }
     }
 
-    public WelcomeWindow(Action onCapture, Action onHideToTray, Func<uint, uint, bool> applyHotkey, Func<bool, string?> applyAutoStart, Func<bool, string?> applyAutoSave, Func<IReadOnlyList<MemoryShot>> getMemoryShots, Action<BitmapSource?> openMemoryShot)
+    public WelcomeWindow(Action onCapture, Action onHideToTray, Func<uint, uint, bool> applyHotkey, Func<bool, string?> applyAutoStart, Func<bool, string?> applyAutoSave, Func<IReadOnlyList<MemoryShot>> getMemoryShots, Action<BitmapSource?> openMemoryShot, Action<Guid> removeMemoryShot)
     {
         InitializeComponent();
         _onCapture = onCapture;
@@ -52,6 +53,7 @@ public partial class WelcomeWindow : Window
         _applyAutoSave = applyAutoSave;
         _getMemoryShots = getMemoryShots;
         _openMemoryShot = openMemoryShot;
+        _removeMemoryShot = removeMemoryShot;
     }
 
     public void SyncSettings(uint modifiers, uint key, bool autoStart, bool hotkeyOk, bool autoSave)
@@ -77,6 +79,42 @@ public partial class WelcomeWindow : Window
         foreach (var shot in shots)
         {
             var img = shot.Image;
+            var delIcon = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 10,10 M 10,0 L 0,10"),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.7,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Width = 10,
+                Height = 10,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var del = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x0F, 0x17, 0x2A)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 4, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "从内存删除这张",
+                Child = delIcon
+            };
+            del.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                _removeMemoryShot(shot.Id);
+                RefreshMemory();
+            };
+            del.MouseEnter += (_, _) => del.Background = new SolidColorBrush(Color.FromArgb(0xEE, 0xDC, 0x26, 0x26));
+            del.MouseLeave += (_, _) => del.Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x0F, 0x17, 0x2A));
+            var overlay = new Grid();
+            overlay.Children.Add(del);
             var thumb = new Border
             {
                 Width = 96,
@@ -85,7 +123,8 @@ public partial class WelcomeWindow : Window
                 Margin = new Thickness(0, 0, 8, 0),
                 Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill },
                 Cursor = Cursors.Hand,
-                ToolTip = $"{shot.Time:HH:mm:ss} · {shot.PixelWidth} × {shot.PixelHeight} · 点击打开图片编辑"
+                ToolTip = $"{shot.Time:HH:mm:ss} · {shot.PixelWidth} × {shot.PixelHeight} · 点击打开图片编辑",
+                Child = overlay
             };
             thumb.MouseLeftButtonUp += (_, _) => _openMemoryShot(img);
             MemoryStrip.Children.Add(thumb);
