@@ -38,6 +38,7 @@ public sealed class OcrWordInfo
 
 public sealed class MemoryShot
 {
+    public Guid Id { get; } = Guid.NewGuid();
     public BitmapSource Image { get; init; } = null!;
     public DateTime Time { get; init; }
     public int PixelWidth => Image.PixelWidth;
