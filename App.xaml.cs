@@ -186,6 +186,19 @@ public partial class App : Application
         }
     }
 
+    public void RemoveMemoryShot(Guid id)
+    {
+        try
+        {
+            int removed = _memoryShots.RemoveAll(s => s.Id == id);
+            if (removed > 0) Diag.Log($"memory shot removed {id.ToString().Substring(0, 8)} remain={_memoryShots.Count}");
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("memory shot remove failed: " + ex.Message);
+        }
+    }
+
     private void UpdateHotkeyUi()
     {
         if (_trayShotItem != null) _trayShotItem.ShortcutKeyDisplayString = HotkeyText;
@@ -256,7 +269,7 @@ public partial class App : Application
         if (_exiting || _overlay != null) return;
         if (_welcome == null)
         {
-            _welcome = new WelcomeWindow(StartCapture, OnWelcomeHiddenToTray, TryApplyHotkey, SetAutoStart, SetAutoSaveMemory, () => _memoryShots, OpenImageEditor);
+            _welcome = new WelcomeWindow(StartCapture, OnWelcomeHiddenToTray, TryApplyHotkey, SetAutoStart, SetAutoSaveMemory, () => _memoryShots, OpenImageEditor, RemoveMemoryShot);
         }
         _welcome.SyncSettings(_hotkeyMods, _hotkeyVk, AutoStartService.IsEnabled(), _hotkeyOk, _settings.AutoSaveMemory);
         if (_welcome.WindowState == WindowState.Minimized) _welcome.WindowState = WindowState.Normal;
