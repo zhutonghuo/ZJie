@@ -368,7 +368,7 @@ public partial class OverlayWindow : Window
 
     private async Task AfterSmartMapAsync(Task task, IntPtr hwnd)
     {
-        try { await task; }
+        try { await Task.WhenAny(task, Task.Delay(SmartRegionDetector.BudgetMs + 700)); }
         catch { }
         if (_smartWaitHwnd == hwnd) _smartWaitHwnd = IntPtr.Zero;
         if (_closed || !CanSmartProbe()) return;
