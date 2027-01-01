@@ -59,10 +59,16 @@ public static class SmartRegionDetector
     private static readonly object _lock = new();
     private static readonly Dictionary<IntPtr, ControlMap> _maps = new();
     private static readonly Dictionary<IntPtr, Task> _builds = new();
-    private static Task _chain = Task.CompletedTask;
+    private static readonly Dictionary<IntPtr, long> _buildStart = new();
+    private static readonly Dictionary<IntPtr, long> _coolUntil = new();
+    private static IntPtr _activeHwnd;
+    private static long _activeStart;
 
-    private const int BudgetMs = 2000;
+    public const int BudgetMs = 2500;
     private const int FreshMs = 5000;
+    private const int CooldownMs = 60000;
+    private const int MaxElements = 6000;
+    private const int MaxNodes = 30000;
 
     private static readonly int[] ScopeTypeIds =
     {
@@ -201,6 +207,7 @@ public static class SmartRegionDetector
         {
             if (smart.IsShell || smart.RootHwnd == IntPtr.Zero) return false;
             if (_builds.ContainsKey(smart.RootHwnd)) return false;
+            if (_coolUntil.TryGetValue(smart.RootHwnd, out var until) && Environment.TickCount64 < until) return false;
             if (!_maps.TryGetValue(smart.RootHwnd, out var map)) return false;
             if (!MapMatches(map, smart)) return false;
             return Environment.TickCount64 - map.Stamp > MapTtl(map);
@@ -211,37 +218,48 @@ public static class SmartRegionDetector
     {
         lock (_lock)
         {
-            return smart.RootHwnd != IntPtr.Zero && _builds.ContainsKey(smart.RootHwnd);
+            if (smart.RootHwnd == IntPtr.Zero) return false;
+            if (!_builds.ContainsKey(smart.RootHwnd)) return false;
+            if (!_buildStart.TryGetValue(smart.RootHwnd, out var st)) return false;
+            return Environment.TickCount64 - st <= BudgetMs;
         }
     }
 
     public static Task RequestMapAsync(SmartSnapshot smart, int vx, int vy, int vw, int vh)
     {
         if (smart.IsShell || smart.RootHwnd == IntPtr.Zero) return Task.CompletedTask;
+        IntPtr hwnd = smart.RootHwnd;
+        long now = Environment.TickCount64;
         lock (_lock)
         {
-            if (_maps.TryGetValue(smart.RootHwnd, out var existing) && MapMatches(existing, smart))
-            {
-                if (Environment.TickCount64 - existing.Stamp <= MapTtl(existing)) return Task.CompletedTask;
-            }
-            if (_builds.TryGetValue(smart.RootHwnd, out var running)) return running;
-            IntPtr hwnd = smart.RootHwnd;
+            if (_builds.TryGetValue(hwnd, out var running)) return running;
+            if (_coolUntil.TryGetValue(hwnd, out var until) && now < until) return Task.CompletedTask;
+            if (_maps.TryGetValue(hwnd, out var existing) && MapMatches(existing, smart) && now - existing.Stamp <= MapTtl(existing)) return Task.CompletedTask;
+            if (_activeHwnd != IntPtr.Zero && now - _activeStart <= BudgetMs && _activeHwnd != hwnd) return Task.CompletedTask;
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _builds[hwnd] = tcs.Task;
-            _chain = _chain.ContinueWith(_ =>
+            _buildStart[hwnd] = now;
+            _activeHwnd = hwnd;
+            _activeStart = now;
+            var thread = new Thread(() =>
             {
+                long t0 = Environment.TickCount64;
+                ControlMap? map = null;
+                var buildSw = Stopwatch.StartNew();
                 try
                 {
-                    var map = BuildMap(smart, vx, vy, vw, vh) ?? new ControlMap
-                    {
-                        RootHwnd = hwnd,
-                        WindowRect = smart.WindowRect,
-                        DpiScale = smart.DpiScale,
-                        Stamp = Environment.TickCount64,
-                        Completed = true,
-                        Count = 0
-                    };
-                    lock (_lock)
+                    map = BuildWithCom(smart, vx, vy, vw, vh);
+                }
+                catch (Exception ex)
+                {
+                    Diag.Log("uia com error: " + ex.Message);
+                }
+                buildSw.Stop();
+                bool timedOut = buildSw.ElapsedMilliseconds > BudgetMs;
+                lock (_lock)
+                {
+                    if (_activeHwnd == hwnd && _activeStart == t0) _activeHwnd = IntPtr.Zero;
+                    if (map != null && !timedOut)
                     {
                         if (_maps.TryGetValue(hwnd, out var prev) && prev.Elements.Count >= 12 && map.Elements.Count < prev.Elements.Count / 4)
                         {
@@ -251,25 +269,30 @@ public static class SmartRegionDetector
                         else
                         {
                             _maps[hwnd] = map;
-                            Diag.Log($"smart map built hwnd=0x{hwnd.ToInt64():X} class={smart.ClassName} nodes={map.Count} elements={map.Elements.Count} complete={map.Completed}");
-                        }
-                        if (_maps.Count > 16)
-                        {
-                            var oldest = _maps.OrderBy(kv => kv.Value.Stamp).First().Key;
-                            if (oldest != hwnd) _maps.Remove(oldest);
+                            Diag.Log($"smart map built hwnd=0x{hwnd.ToInt64():X} class={smart.ClassName} nodes={map.Count} elements={map.Elements.Count} complete={map.Completed} ms={buildSw.ElapsedMilliseconds}");
+                            if (_maps.Count > 16)
+                            {
+                                var oldest = _maps.OrderBy(kv => kv.Value.Stamp).First().Key;
+                                if (oldest != hwnd) _maps.Remove(oldest);
+                            }
                         }
                     }
+                    else
+                    {
+                        _coolUntil[hwnd] = Environment.TickCount64 + CooldownMs;
+                        Diag.Log($"uia com timeout {buildSw.ElapsedMilliseconds}ms hwnd=0x{hwnd.ToInt64():X} class={smart.ClassName} cooldown={CooldownMs}ms (drop result)");
+                    }
+                    _builds.Remove(hwnd);
+                    _buildStart.Remove(hwnd);
                 }
-                catch (Exception ex)
-                {
-                    Diag.Log("map build error: " + ex.Message);
-                }
-                finally
-                {
-                    lock (_lock) { _builds.Remove(hwnd); }
-                    tcs.TrySetResult(true);
-                }
-            }, TaskScheduler.Default);
+                tcs.TrySetResult(map != null && !timedOut);
+            })
+            {
+                IsBackground = true,
+                Name = "ZJieUiaMap"
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
             return tcs.Task;
         }
     }
@@ -277,7 +300,8 @@ public static class SmartRegionDetector
     public static async Task<Rect?> RefineAsync(SmartSnapshot smart, POINT cursor, int vx, int vy, int vw, int vh)
     {
         if (smart.WindowRect.Width < 8 || smart.WindowRect.Height < 8) return null;
-        await RequestMapAsync(smart, vx, vy, vw, vh);
+        var task = RequestMapAsync(smart, vx, vy, vw, vh);
+        if (!task.IsCompleted) await Task.WhenAny(task, Task.Delay(BudgetMs + 600));
         var q = Query(smart, cursor, vx, vy, vw, vh);
         return q.Hit?.Rect;
     }
@@ -335,31 +359,6 @@ public static class SmartRegionDetector
         return new SmartHit { Rect = snapped, TypeName = best.TypeName, Name = best.Name, Atomic = best.Atomic };
     }
 
-    private static ControlMap? BuildMap(SmartSnapshot smart, int vx, int vy, int vw, int vh)
-    {
-        ControlMap? result = null;
-        var thread = new Thread(() =>
-        {
-            try
-            {
-                result = BuildWithCom(smart, vx, vy, vw, vh);
-            }
-            catch (Exception ex)
-            {
-                Diag.Log("uia com error: " + ex.Message);
-            }
-        })
-        {
-            IsBackground = true,
-            Name = "ZJieUiaMap"
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        bool finished = thread.Join(BudgetMs + 500);
-        if (!finished) Diag.Log("uia com timeout");
-        return result;
-    }
-
     private static ControlMap BuildWithCom(SmartSnapshot smart, int vx, int vy, int vw, int vh)
     {
         var map = new ControlMap { RootHwnd = smart.RootHwnd, WindowRect = smart.WindowRect, DpiScale = smart.DpiScale, Stamp = Environment.TickCount64 };
@@ -380,6 +379,10 @@ public static class SmartRegionDetector
             EnumChildWindows(smart.RootHwnd, (h, _) =>
             {
                 if (!IsWindowVisible(h)) return true;
+                uint cpid = 0;
+                GetWindowThreadProcessId(h, out cpid);
+                if (cpid != smart.ProcessId) return true;
+                if (IsEmbeddedExternalUi(GetClass(h))) return true;
                 if (!GetWindowRect(h, out RECT cr)) return true;
                 long w = cr.Right - cr.Left;
                 long hh = cr.Bottom - cr.Top;
@@ -392,12 +395,13 @@ public static class SmartRegionDetector
         catch
         {
         }
-        foreach (var ch in childHwnds.OrderByDescending(c => c.Area).Take(5))
+        var childRoots = new List<UIA.IUIAutomationElement>();
+        foreach (var ch in childHwnds.OrderByDescending(c => c.Area).Take(4))
         {
             try
             {
                 var el = uia.ElementFromHandle(ch.Hwnd);
-                if (el != null) roots.Add(el);
+                if (el != null) childRoots.Add(el);
             }
             catch (Exception ex)
             {
@@ -414,7 +418,7 @@ public static class SmartRegionDetector
         cache.AddProperty(30003);
         cache.AddProperty(30005);
         cache.AddProperty(30022);
-        cache.TreeScope = UIA.TreeScope.TreeScope_Subtree;
+        cache.TreeScope = UIA.TreeScope.TreeScope_Element;
         var conds = new UIA.IUIAutomationCondition[ScopeTypeIds.Length];
         for (int i = 0; i < ScopeTypeIds.Length; i++)
             conds[i] = uia.CreatePropertyCondition(30003, ScopeTypeIds[i]);
@@ -422,8 +426,11 @@ public static class SmartRegionDetector
         int total = 0;
         int added = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var start in roots)
+        bool stopped = false;
+        for (int pass = 0; pass <= childRoots.Count && !stopped; pass++)
         {
+            if (pass > 0 && added >= 8) break;
+            var start = pass == 0 ? roots[0] : childRoots[pass - 1];
             UIA.IUIAutomationElementArray? all = null;
             try
             {
@@ -438,6 +445,11 @@ public static class SmartRegionDetector
             total += all.Length;
             for (int i = 0; i < all.Length; i++)
             {
+                if (added >= MaxElements || total > MaxNodes)
+                {
+                    stopped = true;
+                    break;
+                }
                 try
                 {
                     var el = all.GetElement(i);
@@ -484,6 +496,17 @@ public static class SmartRegionDetector
             Diag.Log($"uia com ok {sw.ElapsedMilliseconds}ms total={total} added={added} sample={sample}");
         }
         return map;
+    }
+
+    private static bool IsEmbeddedExternalUi(string cls)
+    {
+        if (string.IsNullOrEmpty(cls)) return false;
+        if (cls.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase)) return true;
+        if (cls.StartsWith("Chrome_RenderWidgetHost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (cls.IndexOf("WebView", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (cls.StartsWith("Cef", StringComparison.OrdinalIgnoreCase)) return true;
+        if (cls.Equals("Internet Explorer_Server", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     private static bool IsAtomic(int id) => id is 50000 or 50002 or 50003 or 50004 or 50005 or 50007 or 50011 or 50013 or 50015 or 50016 or 50019 or 50024 or 50029 or 50031 or 50035;
