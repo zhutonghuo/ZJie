@@ -117,14 +117,25 @@ public static class OcrService
         {
             List<RawLine>? target = null;
             double best = 0;
+            double lineCy = line.Box.Top + line.Box.Height / 2;
             foreach (var row in rows)
             {
                 Rect rb = UnionBox(row);
-                double ov = Math.Min(line.Box.Bottom, rb.Bottom) - Math.Max(line.Box.Top, rb.Top);
                 double minH = Math.Min(line.Box.Height, rb.Height);
-                if (minH > 0 && ov >= minH * 0.55 && ov > best)
+                double maxH = Math.Max(1.0, Math.Max(line.Box.Height, rb.Height));
+                double ov = Math.Min(line.Box.Bottom, rb.Bottom) - Math.Max(line.Box.Top, rb.Top);
+                double cy = rb.Top + rb.Height / 2;
+                double centerDiff = Math.Abs(lineCy - cy);
+                double score = 0;
+                if (minH > 0)
                 {
-                    best = ov;
+                    double ovRatio = ov / minH;
+                    if (ovRatio >= 0.5) score = 1 + ovRatio;
+                    else if (centerDiff <= maxH * 0.55) score = 0.5 + (0.55 - centerDiff / maxH);
+                }
+                if (score > best)
+                {
+                    best = score;
                     target = row;
                 }
             }
