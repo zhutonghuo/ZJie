@@ -1275,8 +1275,12 @@ public partial class OverlayWindow : Window
                 prev = w;
                 continue;
             }
-            bool lineChanged = w.LineIndex != prev.LineIndex;
-            bool breakHere = lineChanged || EndsSentence(prev.Text);
+            double ph = Math.Max(1.0, Math.Max(prev.Rect.Height, w.Rect.Height));
+            double pcy = prev.Rect.Top + prev.Rect.Height / 2;
+            double wcy = w.Rect.Top + w.Rect.Height / 2;
+            double vDiff = Math.Abs(wcy - pcy);
+            bool sameLine = vDiff <= ph * 0.6;
+            bool breakHere = !sameLine;
             if (_ocrNewline && breakHere)
             {
                 sb.Append('\n');
@@ -1284,15 +1288,14 @@ public partial class OverlayWindow : Window
                 prev = w;
                 continue;
             }
-            if (lineChanged)
+            if (!sameLine)
             {
                 if (NeedSpace(prev.Text, w.Text)) sb.Append(' ');
             }
             else
             {
                 double gap = w.Rect.Left - prev.Rect.Right;
-                double h = Math.Max(1.0, Math.Max(prev.Rect.Height, w.Rect.Height));
-                if (gap > h * 0.16 || NeedSpace(prev.Text, w.Text)) sb.Append(' ');
+                if (gap > ph * 0.16 || NeedSpace(prev.Text, w.Text)) sb.Append(' ');
             }
             sb.Append(w.Text);
             prev = w;
