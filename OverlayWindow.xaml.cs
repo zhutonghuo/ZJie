@@ -1280,7 +1280,8 @@ public partial class OverlayWindow : Window
             double wcy = w.Rect.Top + w.Rect.Height / 2;
             double vDiff = Math.Abs(wcy - pcy);
             bool sameLine = vDiff <= ph * 0.6;
-            bool breakHere = !sameLine;
+            bool lineChanged = w.LineIndex != prev.LineIndex;
+            bool breakHere = EndsSentence(prev.Text) || (lineChanged && !sameLine);
             if (_ocrNewline && breakHere)
             {
                 sb.Append('\n');
